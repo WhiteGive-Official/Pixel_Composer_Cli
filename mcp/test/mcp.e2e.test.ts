@@ -130,6 +130,24 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
     const cliPng = fs.readFileSync(cliOutPng);
     assert.equal(mcpPng.equals(cliPng), true, "MCP and CLI PNG preview must match byte-for-byte");
 
+    // 3b. MCP pixelfx_analyze returns identical loopSeam diagnostics as CLI analyze
+    const analyzeRes = await client.callTool({
+      name: "pixelfx_analyze",
+      arguments: { recipePath: "sword_glow.json", frames: "all" },
+    });
+    assert.equal(Boolean(analyzeRes.isError), false);
+    const mcpAnalyze = JSON.parse(
+      (analyzeRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { loopSeam: unknown };
+    const cliAnalyzeRes = spawnSync(
+      process.execPath,
+      [CLI_PATH, "analyze", path.join(workDir, "sword_glow.json"), "--frames", "all"],
+      { encoding: "utf8" },
+    );
+    assert.equal(cliAnalyzeRes.status, 0, cliAnalyzeRes.stderr);
+    const cliAnalyze = JSON.parse(cliAnalyzeRes.stdout.trim()) as { loopSeam: unknown };
+    assert.deepEqual(mcpAnalyze.loopSeam, cliAnalyze.loopSeam);
+
     // 4. Copy preset & render inside outRoot
     const copyRes = await client.callTool({
       name: "pixelfx_copy_preset",

@@ -38,9 +38,10 @@ Always validate recipes (including PNG asset decoding and DAG cycle checks) befo
 1. **Quick keyframe preview** (first, middle, last frames without generating a full sequence or GIF):
    - **MCP**: `pixelfx_preview` returns an `image/png` block directly plus frame coordinates.
    - **CLI**: `node src/cli.ts preview work/my_effect.json --out output/preview.png --frames key --scale 3`
-2. **Quantitative frame check** (coverage, bounding box, margins, edge clipping, empty frames):
+2. **Quantitative frame check & loop seam diagnostics** (coverage, bounding box, margins, edge clipping, empty frames, and `loopSeam` risk report comparing frame `N-1 -> 0` against adjacent median/P95 when all frames are analyzed in order):
    - **MCP**: `pixelfx_analyze`
    - **CLI**: `node src/cli.ts analyze work/my_effect.json --frames all`
+   - Keep **time phase** (`"loop": true` on numeric keyframe tracks wraps last keyframe across `frames` back to first using last keyframe's `easing`), **seam perception** (`loopSeam` flags jumps only; pixel-identical endpoints are NOT required and can feel like a pause), and **GIF playback count** (`loop: 0` repeats playback only) distinct.
 3. **Deterministic auto-tuning** of one static numeric parameter toward a target visible coverage (never overwrites animated keyframes):
    - **MCP**: `pixelfx_tune`
    - **CLI**: `node src/cli.ts tune work/my_effect.json --node <id> --param <name> --target 0.25 --out work/tuned.json`
@@ -64,4 +65,4 @@ Check preview images for clear silhouette, transparent background, smooth motion
 - On CLI failure, exit code is non-zero and `stderr` carries a locatable field path, node ID, or file reason (except `batch` partial failure, which also emits a parseable JSON report on `stdout`). Fix the reported field and re-validate before re-rendering.
 - On MCP failure, `isError: true` is returned and the server stays alive for subsequent calls.
 - Overwrite policy: `preset-copy`, `variants`, `preview`, `tune --out`, `batch` tasks, and MCP `pixelfx_render` refuse to overwrite existing target files/artifacts unless `--overwrite` / `overwrite: true` is set. CLI `render` overwrites its own output artifacts (`frames/*.png`, `spritesheet.png`, `preview.gif`, `metadata.json`) without clearing unrelated files. All commands refuse to write inside `presets/`, refuse to overwrite input recipes or input PNGs (even with overwrite enabled, and across all tasks in a batch), and stay inside configured MCP roots.
-- Treat PNG (`frames/*.png`, `spritesheet.png`) as the canonical baseline for color and partial alpha; GIF previews use 1-bit transparency, a 256-color palette, and 10ms delay quantization.
+- Treat PNG (`frames/*.png`, `spritesheet.png`) as the canonical baseline for color and partial alpha; GIF previews use 1-bit transparency (`alpha < 128` -> transparent index 0, `disposal = 2`), up to 255 opaque colors (exact high-frequency colors kept verbatim when >255), and cumulative 10ms delays (`metadata.preview.frameDelaysMs`, `durationMs`, `minDelayClamped`; 1–50 fps within ±5ms cumulative error, 51–60 fps clamped to 20ms min delay).

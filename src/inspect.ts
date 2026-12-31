@@ -55,10 +55,42 @@ export interface AnalysisSummary {
   readonly maxCoverage: number;
 }
 
+export interface LoopSeamTransition {
+  readonly fromFrame: number;
+  readonly toFrame: number;
+  readonly changedPixels: number;
+  readonly changedRatio: number;
+  readonly meanDiff: number;
+}
+
+export interface LoopSeamReport {
+  readonly status: "ok" | "warning" | "static" | "empty" | "insufficient_data";
+  readonly reason: string;
+  readonly sampledAllInOrder: boolean;
+  readonly seam: LoopSeamTransition | null;
+  readonly adjacent: {
+    readonly count: number;
+    readonly changedRatioMedian: number;
+    readonly changedRatioP95: number;
+    readonly changedRatioMax: number;
+    readonly meanDiffMedian: number;
+    readonly meanDiffP95: number;
+    readonly meanDiffMax: number;
+  } | null;
+  readonly ratios: {
+    readonly changedRatioToMedian: number | null;
+    readonly changedRatioToP95: number | null;
+    readonly meanDiffToMedian: number | null;
+    readonly meanDiffToP95: number | null;
+  } | null;
+  readonly warnings: readonly string[];
+}
+
 export interface AnalysisReport {
   readonly size: number;
   readonly frames: readonly FrameMetrics[];
   readonly summary: AnalysisSummary;
+  readonly loopSeam: LoopSeamReport;
 }
 
 export interface TuneOptions {
@@ -273,6 +305,228 @@ export function renderPreview(
   };
 }
 
+function round6(value: number): number {
+  return Number(value.toFixed(6));
+}
+
+function quantile(sorted: readonly number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  const w = pos - lo;
+  return sorted[lo]! * (1 - w) + sorted[hi]! * w;
+}
+
+export function computeVisibleFrameDiff(
+  a: Uint8Array,
+  b: Uint8Array,
+): {
+  readonly changedPixels: number;
+  readonly changedRatio: number;
+  readonly meanDiff: number;
+} {
+  if (a.length !== b.length) {
+    throw new RangeError(
+      `Frame buffers must have identical length (got ${a.length} vs ${b.length})`,
+    );
+  }
+  const pixelCount = a.length / 4;
+  if (pixelCount === 0) {
+    return { changedPixels: 0, changedRatio: 0, meanDiff: 0 };
+  }
+  let changedPixels = 0;
+  let diffSum = 0;
+
+  for (let o = 0; o < a.length; o += 4) {
+    const aa = a[o + 3]!;
+    const ba = b[o + 3]!;
+    // Hidden RGB under fully transparent pixels does not count as a visible difference.
+    if (aa === 0 && ba === 0) continue;
+    if (
+      aa !== ba ||
+      a[o]! !== b[o]! ||
+      a[o + 1]! !== b[o + 1]! ||
+      a[o + 2]! !== b[o + 2]!
+    ) {
+      changedPixels++;
+      const aaN = aa / 255;
+      const baN = ba / 255;
+      const dR = Math.abs(a[o]! * aaN - b[o]! * baN) / 255;
+      const dG = Math.abs(a[o + 1]! * aaN - b[o + 1]! * baN) / 255;
+      const dB = Math.abs(a[o + 2]! * aaN - b[o + 2]! * baN) / 255;
+      const dA = Math.abs(aa - ba) / 255;
+      diffSum += Math.max(dR, dG, dB, dA);
+    }
+  }
+
+  return {
+    changedPixels,
+    changedRatio: changedPixels / pixelCount,
+    meanDiff: diffSum / pixelCount,
+  };
+}
+
+function buildLoopSeamReport(
+  frameCount: number,
+  sampledAllInOrder: boolean,
+  allEmpty: boolean,
+  adjacentDiffs: readonly { changedPixels: number; changedRatio: number; meanDiff: number }[],
+  seamDiff: { changedPixels: number; changedRatio: number; meanDiff: number } | null,
+): LoopSeamReport {
+  if (!sampledAllInOrder) {
+    return {
+      status: "insufficient_data",
+      reason: "Loop seam diagnostics require all frames in chronological order (0..N-1).",
+      sampledAllInOrder: false,
+      seam: null,
+      adjacent: null,
+      ratios: null,
+      warnings: [],
+    };
+  }
+  if (frameCount < 2 || seamDiff === null || adjacentDiffs.length === 0) {
+    return {
+      status: "insufficient_data",
+      reason: "At least 2 frames are required to compute loop seam diagnostics.",
+      sampledAllInOrder: true,
+      seam: null,
+      adjacent: null,
+      ratios: null,
+      warnings: [],
+    };
+  }
+
+  const sortedRatios = adjacentDiffs.map((d) => d.changedRatio).sort((a, b) => a - b);
+  const sortedMeanDiffs = adjacentDiffs.map((d) => d.meanDiff).sort((a, b) => a - b);
+  const changedRatioMedian = quantile(sortedRatios, 0.5);
+  const changedRatioP95 = quantile(sortedRatios, 0.95);
+  const changedRatioMax = sortedRatios[sortedRatios.length - 1]!;
+  const meanDiffMedian = quantile(sortedMeanDiffs, 0.5);
+  const meanDiffP95 = quantile(sortedMeanDiffs, 0.95);
+  const meanDiffMax = sortedMeanDiffs[sortedMeanDiffs.length - 1]!;
+
+  const seam: LoopSeamTransition = {
+    fromFrame: frameCount - 1,
+    toFrame: 0,
+    changedPixels: seamDiff.changedPixels,
+    changedRatio: round6(seamDiff.changedRatio),
+    meanDiff: round6(seamDiff.meanDiff),
+  };
+  const adjacent = {
+    count: adjacentDiffs.length,
+    changedRatioMedian: round6(changedRatioMedian),
+    changedRatioP95: round6(changedRatioP95),
+    changedRatioMax: round6(changedRatioMax),
+    meanDiffMedian: round6(meanDiffMedian),
+    meanDiffP95: round6(meanDiffP95),
+    meanDiffMax: round6(meanDiffMax),
+  };
+  const ratios = {
+    changedRatioToMedian:
+      changedRatioMedian > 0 ? round6(seamDiff.changedRatio / changedRatioMedian) : null,
+    changedRatioToP95:
+      changedRatioP95 > 0 ? round6(seamDiff.changedRatio / changedRatioP95) : null,
+    meanDiffToMedian:
+      meanDiffMedian > 0 ? round6(seamDiff.meanDiff / meanDiffMedian) : null,
+    meanDiffToP95:
+      meanDiffP95 > 0 ? round6(seamDiff.meanDiff / meanDiffP95) : null,
+  };
+
+  if (allEmpty) {
+    return {
+      status: "empty",
+      reason: "All frames are completely transparent (empty).",
+      sampledAllInOrder: true,
+      seam,
+      adjacent,
+      ratios,
+      warnings: [],
+    };
+  }
+
+  if (changedRatioMax === 0 && seamDiff.changedPixels === 0) {
+    return {
+      status: "static",
+      reason:
+        "Animation is static across all frames (no visible pixel change between consecutive frames or across the seam).",
+      sampledAllInOrder: true,
+      seam,
+      adjacent,
+      ratios,
+      warnings: [],
+    };
+  }
+
+  const warnings: string[] = [];
+  if (
+    seamDiff.changedRatio > 0 &&
+    seamDiff.changedRatio > Math.max(changedRatioP95 * 1.5, changedRatioP95 + 0.01)
+  ) {
+    warnings.push(
+      `Seam visible change ratio (${round6(seamDiff.changedRatio)}) exceeds normal adjacent P95 (${round6(changedRatioP95)}) and median (${round6(changedRatioMedian)}).`,
+    );
+  }
+  if (
+    seamDiff.meanDiff > 0 &&
+    seamDiff.meanDiff > Math.max(meanDiffP95 * 1.5, meanDiffP95 + 0.005)
+  ) {
+    warnings.push(
+      `Seam difference intensity (${round6(seamDiff.meanDiff)}) exceeds normal adjacent P95 (${round6(meanDiffP95)}) and median (${round6(meanDiffMedian)}).`,
+    );
+  }
+
+  if (warnings.length > 0) {
+    return {
+      status: "warning",
+      reason:
+        "Loop seam change is noticeably above normal frame-to-frame motion; inspect the transition from the last frame back to frame 0.",
+      sampledAllInOrder: true,
+      seam,
+      adjacent,
+      ratios,
+      warnings,
+    };
+  }
+
+  if (seamDiff.changedPixels === 0) {
+    return {
+      status: "ok",
+      reason:
+        "End frame and start frame are pixel-identical; identical endpoints are not required for a smooth loop and may appear as a brief pause in continuous motion.",
+      sampledAllInOrder: true,
+      seam,
+      adjacent,
+      ratios,
+      warnings,
+    };
+  }
+
+  if (frameCount === 2) {
+    return {
+      status: "ok",
+      reason:
+        "Only 2 frames present; seam transition (1->0) and single adjacent transition (0->1) are symmetric.",
+      sampledAllInOrder: true,
+      seam,
+      adjacent,
+      ratios,
+      warnings,
+    };
+  }
+
+  return {
+    status: "ok",
+    reason:
+      "Seam transition is within the normal range of adjacent frame motion (pixel-identical endpoints are not required).",
+    sampledAllInOrder: true,
+    seam,
+    adjacent,
+    ratios,
+    warnings,
+  };
+}
+
 export function analyzeFrames(
   recipe: Recipe,
   assets?: ReadonlyMap<string, DecodedAsset>,
@@ -289,8 +543,29 @@ export function analyzeFrames(
   let coverageSum = 0;
   let maxCoverage = 0;
 
+  const sampledAllInOrder =
+    indices.length === recipe.frames &&
+    indices.every((idx, pos) => idx === pos);
+  const trackSeam = sampledAllInOrder && recipe.frames >= 2;
+  let firstFrame: Uint8Array | null = null;
+  let prevFrame: Uint8Array | null = null;
+  const adjacentDiffs: Array<{
+    changedPixels: number;
+    changedRatio: number;
+    meanDiff: number;
+  }> = [];
+
   for (const idx of indices) {
     const rgba = draw(idx);
+    if (trackSeam) {
+      if (firstFrame === null) {
+        firstFrame = rgba;
+      } else if (prevFrame !== null) {
+        adjacentDiffs.push(computeVisibleFrameDiff(prevFrame, rgba));
+      }
+      prevFrame = rgba;
+    }
+
     let opaque = 0;
     let minX = size;
     let minY = size;
@@ -360,6 +635,18 @@ export function analyzeFrames(
     });
   }
 
+  const seamDiff =
+    trackSeam && firstFrame !== null && prevFrame !== null
+      ? computeVisibleFrameDiff(prevFrame, firstFrame)
+      : null;
+  const loopSeam = buildLoopSeamReport(
+    recipe.frames,
+    sampledAllInOrder,
+    emptyFrames.length === recipe.frames,
+    adjacentDiffs,
+    seamDiff,
+  );
+
   return {
     size,
     frames: frameMetrics,
@@ -372,6 +659,7 @@ export function analyzeFrames(
       avgCoverage: Number((coverageSum / indices.length).toFixed(6)),
       maxCoverage: Number(maxCoverage.toFixed(6)),
     },
+    loopSeam,
   };
 }
 

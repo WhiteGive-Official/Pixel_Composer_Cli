@@ -10,7 +10,7 @@ export const EASING_NAMES: readonly EasingName[] = Object.freeze([
 
 const EASING_SET = new Set<string>(EASING_NAMES);
 const KEYFRAME_KEYS = new Set(["frame", "value", "easing"]);
-const TRACK_KEYS = new Set(["keyframes"]);
+const TRACK_KEYS = new Set(["keyframes", "loop"]);
 
 export interface Keyframe {
   readonly frame: number;
@@ -21,6 +21,8 @@ export interface Keyframe {
 export interface NumberTrack {
   readonly kind: "animated";
   readonly keyframes: readonly Keyframe[];
+  readonly loop: boolean;
+  readonly period: number;
 }
 
 export interface StaticNumber {
@@ -97,6 +99,17 @@ export function parseNumberTrack(
   if (!Object.hasOwn(value, "keyframes")) {
     issues.push(`${path}.keyframes is required`);
     throw new AnimationValidationError(issues);
+  }
+
+  let loop = false;
+  if (Object.hasOwn(value, "loop")) {
+    if (typeof value.loop !== "boolean") {
+      issues.push(
+        `${path}.loop must be a boolean (got ${JSON.stringify(value.loop)})`,
+      );
+    } else {
+      loop = value.loop;
+    }
   }
 
   const rawFrames = value.keyframes;
@@ -184,6 +197,8 @@ export function parseNumberTrack(
   return Object.freeze({
     kind: "animated",
     keyframes: Object.freeze(parsed),
+    loop,
+    period: frames,
   });
 }
 
@@ -217,21 +232,47 @@ export function sampleNumberTrack(track: NumberTrack, frame: number): number {
   if (!first) {
     throw new RangeError("Cannot sample empty keyframe track");
   }
-  if (kfs.length === 1 || frame <= first.frame) {
+  if (kfs.length === 1) {
     return first.value;
   }
+
   const last = kfs[kfs.length - 1]!;
-  if (frame >= last.frame) {
-    return last.value;
+  let sampleFrame = frame;
+
+  if (track.loop) {
+    const period = track.period;
+    if (!Number.isFinite(period) || period <= 0) {
+      throw new RangeError(`Invalid loop period (${period}) on keyframe track`);
+    }
+    const mod = ((frame % period) + period) % period;
+    sampleFrame = mod === 0 ? 0 : mod;
+
+    if (sampleFrame < first.frame || sampleFrame > last.frame) {
+      const span = first.frame + period - last.frame;
+      const elapsed =
+        sampleFrame > last.frame
+          ? sampleFrame - last.frame
+          : sampleFrame + period - last.frame;
+      const u = elapsed / span;
+      const e = applyEasing(last.easing, u);
+      return last.value + (first.value - last.value) * e;
+    }
+  } else {
+    if (sampleFrame <= first.frame) {
+      return first.value;
+    }
+    if (sampleFrame >= last.frame) {
+      return last.value;
+    }
   }
 
   for (let i = 0; i < kfs.length - 1; i++) {
     const a = kfs[i]!;
     const b = kfs[i + 1]!;
-    if (frame === a.frame) return a.value;
-    if (frame === b.frame) return b.value;
-    if (frame > a.frame && frame < b.frame) {
-      const u = (frame - a.frame) / (b.frame - a.frame);
+    if (sampleFrame === a.frame) return a.value;
+    if (sampleFrame === b.frame) return b.value;
+    if (sampleFrame > a.frame && sampleFrame < b.frame) {
+      const u = (sampleFrame - a.frame) / (b.frame - a.frame);
       const e = applyEasing(a.easing, u);
       return a.value + (b.value - a.value) * e;
     }

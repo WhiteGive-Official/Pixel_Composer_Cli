@@ -3,6 +3,8 @@ import fs from "node:fs";
 import test from "node:test";
 import { getCompiledGraph, hexToRgb, parseRecipe } from "../src/recipe.ts";
 import type { GraphRecipe } from "../src/recipe.ts";
+import type { NumberTrack } from "../src/animation.ts";
+import { analyzeFrames } from "../src/inspect.ts";
 import { renderFrames } from "../src/render.ts";
 
 function loadGraphExample(filePath: string): GraphRecipe {
@@ -115,4 +117,30 @@ test("comet moves diagonally across the canvas without edge clipping", () => {
     const s = frameStats(frames[i]!, comet.size);
     assert.equal(s.borderHits, 0, `comet frame ${i} should stay inside canvas bounds`);
   }
+});
+
+test("loop_pulse wraps keyframes across frame 0 and passes loopSeam diagnostics without clipping", () => {
+  const pulse = loadGraphExample("examples/loop_pulse.json");
+  const loopTracks = pulse.nodes.flatMap((n) =>
+    Object.values(n.params).filter(
+      (v): v is NumberTrack =>
+        typeof v === "object" &&
+        v !== null &&
+        "kind" in v &&
+        v.kind === "animated" &&
+        v.loop === true,
+    ),
+  );
+  assert.ok(loopTracks.length >= 1, "loop_pulse should use loop: true tracks");
+  assert.ok(
+    loopTracks.some((t) => t.keyframes[0]!.frame > 0),
+    "loop_pulse should include a loop track whose first keyframe starts after frame 0",
+  );
+
+  const report = analyzeFrames(pulse);
+  assert.equal(report.summary.emptyFrames.length, 0);
+  assert.equal(report.summary.edgeTouchingFrames.length, 0);
+  assert.equal(report.loopSeam.status, "ok");
+  assert.equal(report.loopSeam.warnings.length, 0);
+  assert.ok(report.loopSeam.seam!.changedPixels > 0, "loop_pulse should stay in motion across the seam");
 });

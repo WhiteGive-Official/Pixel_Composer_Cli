@@ -40,8 +40,8 @@ node src/cli.ts validate examples/sword_glow.json
 # 按需生成关键帧预览 PNG（首/中/末帧，最近邻放大）
 node src/cli.ts preview examples/sword_glow.json --out output/work/sword_preview.png --frames key --scale 3
 
-# 逐帧量化分析（覆盖率、包围盒、边距、触边与空帧）
-node src/cli.ts analyze examples/sword_glow.json --frames all
+# 逐帧量化分析与整序列循环接缝诊断
+node src/cli.ts analyze examples/loop_pulse.json --frames all
 
 # 对单个静态数值参数做确定性自动调参（绝不覆盖关键帧）
 node src/cli.ts tune <recipe.json> --node <id> --param <name> --target 0.28 --steps 9 --out output/work/tuned.json
@@ -132,6 +132,7 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | 一次性 | P0 蓝紫色魔法冲击波 |
 | [`examples/orb.json`](examples/orb.json) | `graph` | 循环 | P1 青绿色脉动能量球（体现分支复用） |
 | [`examples/comet.json`](examples/comet.json) | `graph` | 一次性 | P1 暖金色斜向拖尾彗星 |
+| [`examples/loop_pulse.json`](examples/loop_pulse.json) | `graph` | 循环 | P4.1 周期关键帧（`loop: true`）跨零脉动核心与光环 |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | 循环 | P3 原创 24×24 透明道具 PNG（`examples/assets/crystal_sword.png`），叠加背后蓝光与前景粒子 |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | 变体清单 | — | 苍蓝与翠绿火焰变体定义 |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | 批量清单 | — | 批量渲染两份火焰变体与水晶剑光晕示例 |
@@ -142,7 +143,20 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 
 执行 `node src/cli.ts describe <type>` 可查询权威的实时端口、默认值、参数范围、单位及可动画标志。
 
+## 循环与关键帧时序
+
+数值关键帧轨道支持可选布尔字段 `"loop"`：
+
+- `"loop": true` 以配方 `frames` 为周期：末键通过自身的 `easing` 跨过周期边界插值回首键（首键可晚于第 `0` 帧）。渲染输出仍仅为第 `0..frames-1` 帧。
+- 缺省或 `"loop": false` 保持原有行为，在 `[首键, 末键]` 区间外维持端值。
+
+验收循环动画时需明确区分以下三个概念：
+
+- **时间相位（`loop: true`）**：按 `frames` 对关键帧参数做周期插值，让运动状态跨过第 `0` 帧时保持连续。
+- **循环接缝观感（`analyze` / `pixelfx_analyze` 的 `loopSeam`）**：仅当全部帧按时序（`0..N-1` 且 `N >= 2`）分析时，对比末帧到首帧与正常相邻帧的可见变化比例（中位数与 P95）及差异强度（忽略 `alpha = 0` 下的隐藏 RGB，计入 `alpha` 变化，并区分 `static`、`empty` 与 `insufficient_data`）。诊断仅提示突跳风险，**不把首尾像素完全相同作为通过判据**——连续运动中首尾相同反而可能产生短暂“停顿感”。
+- **GIF 播放次数**：`preview.gif` 写入无限循环标记（`loop: 0`），仅指示播放器重复播放文件，并不代表动画自身过渡无缝。
+
 ## 导出格式限制
 
 - **PNG（`frames/*.png`、`spritesheet.png`）是验收基准**，完整保留非预乘 RGBA8 色彩与半透明 alpha 通道。
-- **GIF（`preview.gif`）仅用于快速预览**：仅支持 1 位透明（alpha < 128 视为透明）、256 色调色板（索引 0 保留为透明色）以及 10ms 为单位的帧延迟量化。
+- **GIF（`preview.gif`）仅用于快速预览**：支持 1 位透明（`alpha < 128` 映射至透明索引 `0` 并使用 `disposal = 2` 防残影）、最多 255 个不透明色（`<= 255` 时精确无损映射；超过 255 色时优先原样保留高频主色，其余颜色确定性映射至非补齐的有效色槽），并采用累计整厘秒帧延迟（`metadata.preview` 兼容原标称 `delayMs`，新增 `frameDelaysMs`、`durationMs` 与 `minDelayClamped` 对齐实测 GIF）。在 1–50 fps 下累计时刻误差不超过 5 ms（例如 12 fps 下 48 帧为 4000 ms、36 帧为 3000 ms）；在 51–60 fps 下保留 20 ms 最短帧延迟并通过 `minDelayClamped: true` 披露实际更长的总时长。

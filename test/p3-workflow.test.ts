@@ -18,6 +18,7 @@ import {
   validateRecipeValue,
 } from "../src/engine.ts";
 import { searchPresets } from "../src/presets.ts";
+import { computeVisibleFrameDiff } from "../src/inspect.ts";
 import { renderFrames } from "../src/render.ts";
 
 const CLI_PATH = path.resolve("src/cli.ts");
@@ -550,4 +551,181 @@ test("applyRecipeOverrides rejects unknown override keys and keeps untouched fie
   assert.equal(updated.fps, 16);
   assert.equal(raw.seed, 42);
   assert.throws(() => applyRecipeOverrides(raw, { bogus: 1 } as never), /Unknown override field/);
+});
+
+test("computeVisibleFrameDiff ignores hidden RGB under alpha=0 and counts alpha changes", () => {
+  const a = new Uint8Array([
+    255, 0, 0, 0,
+    10, 20, 30, 0,
+    40, 50, 60, 255,
+  ]);
+  const b = new Uint8Array([
+    0, 255, 0, 0,    // hidden RGB differs, both transparent -> ignored
+    10, 20, 30, 128, // alpha changed -> counted
+    40, 50, 60, 255, // identical
+  ]);
+  const diff = computeVisibleFrameDiff(a, b);
+  assert.equal(diff.changedPixels, 1);
+  assert.equal(Number(diff.changedRatio.toFixed(6)), Number((1 / 3).toFixed(6)));
+  assert.ok(diff.meanDiff > 0);
+
+  // Two completely transparent frames with totally different hidden RGB have 0 diff.
+  const t0 = new Uint8Array([255, 0, 0, 0, 0, 255, 0, 0]);
+  const t1 = new Uint8Array([0, 0, 255, 0, 255, 255, 0, 0]);
+  const tDiff = computeVisibleFrameDiff(t0, t1);
+  assert.equal(tDiff.changedPixels, 0);
+  assert.equal(tDiff.meanDiff, 0);
+});
+
+test("analyzeRecipe loopSeam covers smooth loop, identical endpoints, jump warning, single frame, subsampled, static, and empty", () => {
+  const base = {
+    effect: "graph",
+    size: 24,
+    fps: 12,
+    seed: 1,
+    palette: ["#111111", "#444444", "#888888", "#FFFFFF"],
+  };
+
+  // 1. Smooth cyclic loop (wraps across frame 0, endpoints differ smoothly)
+  const smoothRaw = {
+    ...base,
+    frames: 16,
+    nodes: [
+      {
+        id: "c",
+        type: "circle",
+        params: {
+          radius: {
+            loop: true,
+            keyframes: [
+              { frame: 4, value: 0.18, easing: "easeInOut" },
+              { frame: 12, value: 0.38, easing: "easeInOut" },
+            ],
+          },
+          softness: 0,
+        },
+      },
+    ],
+    output: "c",
+  };
+  const smoothVal = validateRecipeValue(smoothRaw, "smooth", process.cwd());
+  const smoothReport = analyzeRecipe(smoothVal.recipe, smoothVal.assets);
+  assert.equal(smoothReport.loopSeam.status, "ok");
+  assert.equal(smoothReport.loopSeam.sampledAllInOrder, true);
+  assert.equal(smoothReport.loopSeam.warnings.length, 0);
+  assert.ok(smoothReport.loopSeam.seam!.changedPixels > 0);
+  assert.ok(smoothReport.loopSeam.adjacent!.count === 15);
+  // Auto-tune must still refuse to overwrite a loop: true animated track
+  assert.throws(
+    () =>
+      tuneRecipe(smoothRaw, smoothVal.assets, {
+        nodeId: "c",
+        param: "radius",
+        targetCoverage: 0.3,
+      }),
+    /keyframes/i,
+  );
+
+  // 2. Subsampled / out-of-order frames -> insufficient_data
+  const keyReport = analyzeRecipe(smoothVal.recipe, smoothVal.assets, "key");
+  assert.equal(keyReport.loopSeam.status, "insufficient_data");
+  assert.equal(keyReport.loopSeam.sampledAllInOrder, false);
+  assert.equal(keyReport.loopSeam.seam, null);
+
+  const reversed = Array.from({ length: 16 }, (_, i) => 15 - i);
+  const revReport = analyzeRecipe(smoothVal.recipe, smoothVal.assets, reversed);
+  assert.equal(revReport.loopSeam.status, "insufficient_data");
+
+  // 3. Identical endpoints (symmetric triangle returning to frame 0 value)
+  const sameEndRaw = {
+    ...base,
+    frames: 9,
+    nodes: [
+      {
+        id: "c",
+        type: "circle",
+        params: {
+          radius: {
+            keyframes: [
+              { frame: 0, value: 0.15, easing: "linear" },
+              { frame: 4, value: 0.35, easing: "linear" },
+              { frame: 8, value: 0.15 },
+            ],
+          },
+          softness: 0,
+        },
+      },
+    ],
+    output: "c",
+  };
+  const sameEndVal = validateRecipeValue(sameEndRaw, "same-end", process.cwd());
+  const sameEndReport = analyzeRecipe(sameEndVal.recipe, sameEndVal.assets);
+  assert.equal(sameEndReport.loopSeam.status, "ok");
+  assert.equal(sameEndReport.loopSeam.seam!.changedPixels, 0);
+  assert.match(sameEndReport.loopSeam.reason, /pixel-identical/i);
+
+  // 4. Explicit jump across seam (monotone ramp with loop: false) -> warning
+  const jumpRaw = {
+    ...base,
+    frames: 16,
+    nodes: [
+      {
+        id: "c",
+        type: "circle",
+        params: {
+          radius: {
+            loop: false,
+            keyframes: [
+              { frame: 0, value: 0.08, easing: "linear" },
+              { frame: 15, value: 0.45 },
+            ],
+          },
+          softness: 0,
+        },
+      },
+    ],
+    output: "c",
+  };
+  const jumpVal = validateRecipeValue(jumpRaw, "jump", process.cwd());
+  const jumpReport = analyzeRecipe(jumpVal.recipe, jumpVal.assets);
+  assert.equal(jumpReport.loopSeam.status, "warning");
+  assert.ok(jumpReport.loopSeam.warnings.length > 0);
+  assert.ok(
+    jumpReport.loopSeam.seam!.changedRatio >
+      jumpReport.loopSeam.adjacent!.changedRatioP95,
+  );
+
+  // 5. Single-frame recipe -> insufficient_data
+  const singleRaw = {
+    ...base,
+    frames: 1,
+    nodes: [{ id: "c", type: "circle", params: { radius: 0.25 } }],
+    output: "c",
+  };
+  const singleVal = validateRecipeValue(singleRaw, "single", process.cwd());
+  const singleReport = analyzeRecipe(singleVal.recipe, singleVal.assets);
+  assert.equal(singleReport.loopSeam.status, "insufficient_data");
+  assert.equal(singleReport.loopSeam.sampledAllInOrder, true);
+
+  // 6. Static non-empty multi-frame recipe -> static
+  const staticRaw = {
+    ...base,
+    frames: 6,
+    nodes: [{ id: "c", type: "circle", params: { radius: 0.25 } }],
+    output: "c",
+  };
+  const staticVal = validateRecipeValue(staticRaw, "static", process.cwd());
+  const staticReport = analyzeRecipe(staticVal.recipe, staticVal.assets);
+  assert.equal(staticReport.loopSeam.status, "static");
+
+  // 7. All-empty multi-frame recipe -> empty (distinct from static)
+  const emptyRaw = {
+    ...base,
+    frames: 6,
+    nodes: [{ id: "c", type: "circle", params: { radius: 0.25, brightness: 0 } }],
+    output: "c",
+  };
+  const emptyVal = validateRecipeValue(emptyRaw, "empty", process.cwd());
+  const emptyReport = analyzeRecipe(emptyVal.recipe, emptyVal.assets);
+  assert.equal(emptyReport.loopSeam.status, "empty");
 });

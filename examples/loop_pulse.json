@@ -1,0 +1,104 @@
+{
+  "effect": "graph",
+  "size": 48,
+  "frames": 24,
+  "fps": 12,
+  "seed": 41,
+  "palette": [
+    "#1B2147",
+    "#3A5FB5",
+    "#58D5E8",
+    "#F4FDFF"
+  ],
+  "nodes": [
+    {
+      "id": "core",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 6, "value": 0.14, "easing": "easeInOut" },
+            { "frame": 18, "value": 0.22, "easing": "easeInOut" }
+          ]
+        },
+        "brightness": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 6, "value": 0.78, "easing": "easeInOut" },
+            { "frame": 18, "value": 1.0, "easing": "easeInOut" }
+          ]
+        },
+        "softness": 0.45
+      }
+    },
+    {
+      "id": "halo",
+      "type": "glow",
+      "inputs": {
+        "image": "core"
+      },
+      "params": {
+        "radius": 4,
+        "intensity": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 6, "value": 0.55, "easing": "easeInOut" },
+            { "frame": 18, "value": 0.95, "easing": "easeInOut" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wave",
+      "type": "ring",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 4, "value": 0.22, "easing": "easeInOut" },
+            { "frame": 16, "value": 0.34, "easing": "easeInOut" }
+          ]
+        },
+        "width": 0.075,
+        "brightness": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 4, "value": 0.55, "easing": "easeInOut" },
+            { "frame": 16, "value": 0.95, "easing": "easeInOut" }
+          ]
+        },
+        "softness": 0.35
+      }
+    },
+    {
+      "id": "combined",
+      "type": "blend",
+      "inputs": {
+        "base": "halo",
+        "layer": "wave"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "combined"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0.18
+      }
+    }
+  ],
+  "output": "out"
+}

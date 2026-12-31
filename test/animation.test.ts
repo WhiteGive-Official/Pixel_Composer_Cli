@@ -120,6 +120,9 @@ test("rejects invalid tracks, out-of-range values, duplicate frames, unknown fie
     [{ keyframes: [{ frame: 0, value: Number.NaN }] }, /finite number/],
     [{ keyframes: [{ frame: 0, value: 2 }] }, /between 0 and 1/],
     [{ keyframes: [{ frame: 0, value: 0, easing: "bounce" }] }, /easing/],
+    [{ keyframes: [{ frame: 0, value: 0 }], loop: "true" }, /\.loop must be a boolean/],
+    [{ keyframes: [{ frame: 0, value: 0 }], loop: 1 }, /\.loop must be a boolean/],
+    [{ keyframes: [{ frame: 0, value: 0 }], loop: null }, /\.loop must be a boolean/],
     ["bad", /finite number|keyframes/],
   ];
 
@@ -134,4 +137,98 @@ test("rejects invalid tracks, out-of-range values, duplicate frames, unknown fie
       `Expected ${JSON.stringify(input)} to match ${pattern}`,
     );
   }
+});
+
+test("loop: true wraps last keyframe across cycle boundary using last keyframe easing", () => {
+  // First keyframe starts later than 0; wrap segment is frame 6 -> (2 + 8 = 10), span = 4.
+  const linearLoop = parseNumberTrack(
+    {
+      loop: true,
+      keyframes: [
+        { frame: 2, value: 10, easing: "linear" },
+        { frame: 6, value: 50, easing: "linear" },
+      ],
+    },
+    { frames: 8, min: 0, max: 100, path: "x" },
+  );
+  assert.equal(linearLoop.loop, true);
+  assert.equal(linearLoop.period, 8);
+
+  // Order-independent sampling across boundary, negative phase, and f + N periodicity.
+  assert.equal(sampleNumberTrack(linearLoop, 0), 30);
+  assert.equal(sampleNumberTrack(linearLoop, 1), 20);
+  assert.equal(sampleNumberTrack(linearLoop, 2), 10);
+  assert.equal(sampleNumberTrack(linearLoop, 4), 30);
+  assert.equal(sampleNumberTrack(linearLoop, 6), 50);
+  assert.equal(sampleNumberTrack(linearLoop, 7), 40);
+  assert.equal(sampleNumberTrack(linearLoop, -1), 40);
+  assert.equal(sampleNumberTrack(linearLoop, -8), 30);
+  for (let f = -16; f < 24; f++) {
+    assert.equal(
+      sampleNumberTrack(linearLoop, f),
+      sampleNumberTrack(linearLoop, f + 8),
+      `expected period equality for f=${f}`,
+    );
+  }
+
+  // Last keyframe easing ("easeIn") controls wrap interpolation.
+  const easeLoop = parseNumberTrack(
+    {
+      loop: true,
+      keyframes: [
+        { frame: 0, value: 0, easing: "linear" },
+        { frame: 4, value: 10, easing: "easeIn" },
+      ],
+    },
+    { frames: 8, min: 0, max: 20, path: "y" },
+  );
+  assert.equal(sampleNumberTrack(easeLoop, 4), 10);
+  assert.equal(sampleNumberTrack(easeLoop, 6), 7.5); // u=0.5, easeIn=0.25 => 10 + (-10)*0.25
+  assert.equal(sampleNumberTrack(easeLoop, 8), 0);
+
+  // Step easing on last keyframe holds across the boundary until frame 2.
+  const stepLoop = parseNumberTrack(
+    {
+      loop: true,
+      keyframes: [
+        { frame: 2, value: 10, easing: "linear" },
+        { frame: 6, value: 50, easing: "step" },
+      ],
+    },
+    { frames: 8, min: 0, max: 100, path: "s" },
+  );
+  assert.equal(sampleNumberTrack(stepLoop, 6), 50);
+  assert.equal(sampleNumberTrack(stepLoop, 7), 50);
+  assert.equal(sampleNumberTrack(stepLoop, 0), 50);
+  assert.equal(sampleNumberTrack(stepLoop, 1), 50);
+  assert.equal(sampleNumberTrack(stepLoop, 2), 10);
+
+  // Single-keyframe loop stays constant.
+  const singleLoop = parseNumberTrack(
+    {
+      loop: true,
+      keyframes: [{ frame: 3, value: 0.75 }],
+    },
+    { frames: 8, min: 0, max: 1, path: "k" },
+  );
+  assert.equal(sampleNumberTrack(singleLoop, -5), 0.75);
+  assert.equal(sampleNumberTrack(singleLoop, 0), 0.75);
+  assert.equal(sampleNumberTrack(singleLoop, 15), 0.75);
+
+  // Explicit loop: false preserves endpoint clamping.
+  const nonLoop = parseNumberTrack(
+    {
+      loop: false,
+      keyframes: [
+        { frame: 2, value: 10, easing: "linear" },
+        { frame: 6, value: 50, easing: "linear" },
+      ],
+    },
+    { frames: 8, min: 0, max: 100, path: "nl" },
+  );
+  assert.equal(nonLoop.loop, false);
+  assert.equal(sampleNumberTrack(nonLoop, 0), 10);
+  assert.equal(sampleNumberTrack(nonLoop, 7), 50);
+  assert.equal(sampleNumberTrack(nonLoop, -3), 10);
+  assert.equal(sampleNumberTrack(nonLoop, 12), 50);
 });

@@ -274,7 +274,7 @@ server.tool(
 
 server.tool(
   "pixelfx_analyze",
-  "Inspect per-frame opacity, coverage, bounding box, margins, edge clipping, and empty frames.",
+  "Inspect per-frame opacity, coverage, bounding box, margins, edge clipping, empty frames, and full-sequence loop seam diagnostics.",
   {
     recipePath: z.string().min(1).optional(),
     recipe: z.record(z.unknown()).optional(),

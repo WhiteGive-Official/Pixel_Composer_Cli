@@ -40,8 +40,8 @@ node src/cli.ts validate examples/sword_glow.json
 # On-demand keyframe preview PNG (first/mid/last, nearest-neighbor scaled)
 node src/cli.ts preview examples/sword_glow.json --out output/work/sword_preview.png --frames key --scale 3
 
-# Quantitative per-frame metrics (coverage, bbox, margins, edge clipping, empty frames)
-node src/cli.ts analyze examples/sword_glow.json --frames all
+# Quantitative per-frame metrics & full-sequence loop seam diagnostics
+node src/cli.ts analyze examples/loop_pulse.json --frames all
 
 # Deterministic auto-tuning for one static numeric parameter (never overwrites keyframes)
 node src/cli.ts tune <recipe.json> --node <id> --param <name> --target 0.28 --steps 9 --out output/work/tuned.json
@@ -132,6 +132,7 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 | [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | One-shot | P0 blue-purple magic shockwave |
 | [`examples/orb.json`](examples/orb.json) | `graph` | Loop | P1 cyan-green pulsing orb with branch reuse |
 | [`examples/comet.json`](examples/comet.json) | `graph` | One-shot | P1 warm-gold diagonal comet |
+| [`examples/loop_pulse.json`](examples/loop_pulse.json) | `graph` | Loop | P4.1 cyclic `loop: true` pulsing core & ring wrapping across frame 0 |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | Loop | P3 original 24×24 PNG prop (`examples/assets/crystal_sword.png`) with rear blue aura & foreground particles |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | spec | — | Azure & emerald fire variant definitions |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | manifest | — | Batch manifest rendering two fire variants + sword glow |
@@ -142,7 +143,20 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 
 Run `node src/cli.ts describe <type>` for authoritative live ports, defaults, ranges, units, and animatability.
 
+## Looping & Keyframe Timing
+
+Numeric keyframe tracks accept an optional boolean `"loop"` field:
+
+- `"loop": true` wraps the track with period `frames`: the last keyframe interpolates across the cycle boundary back to the first keyframe using the last keyframe's `easing` (the first keyframe may be later than frame `0`). Rendering still exports frames `0..frames-1`.
+- Omitted or `"loop": false` preserves legacy clamping outside `[first.frame, last.frame]`.
+
+Keep these three concepts distinct when checking animations:
+
+- **Time phase (`loop: true`)**: wraps parameter interpolation modulo `frames` so motion stays continuous across frame `0`.
+- **Loop seam perception (`analyze` / `pixelfx_analyze` `loopSeam`)**: when all frames are analyzed in chronological order (`0..N-1`, `N >= 2`), compares visible pixel change from frame `N-1 -> 0` against normal adjacent median and P95 (ignoring hidden RGB under `alpha = 0`, counting `alpha` changes, and separating `static`, `empty`, and `insufficient_data`). This flags jump risks only — **pixel-identical endpoints are NOT a pass criterion** and can look like a brief pause in continuous motion.
+- **GIF playback count**: `preview.gif` is written with infinite loop playback (`loop: 0`), which only tells viewers to repeat the file and does not make a jumping animation seamless.
+
 ## Output Format Limits
 
 - **PNG (`frames/*.png`, `spritesheet.png`) is the canonical baseline** for full non-premultiplied RGBA8 color and partial alpha transparency.
-- **GIF (`preview.gif`) is for quick preview only**: 1-bit transparency (alpha < 128 becomes transparent), 256-color palette (index 0 reserved for transparency), and 10ms delay quantization.
+- **GIF (`preview.gif`) is for quick preview only**: 1-bit transparency (`alpha < 128` mapped to transparent index `0` with `disposal = 2`), up to 255 opaque colors (exact mapping when `<= 255`; above 255, preserves exact high-frequency colors verbatim and maps remaining colors deterministically to active non-padding palette entries), and cumulative centisecond delays (`metadata.preview` keeps nominal `delayMs` and adds `frameDelaysMs`, `durationMs`, and `minDelayClamped` matching the written GIF). For 1–50 fps, cumulative timing error stays within ±5 ms (e.g., 12 fps yields 4000 ms for 48 frames and 3000 ms for 36 frames). For 51–60 fps, each frame is clamped to the 20 ms GIF minimum delay and `minDelayClamped: true` discloses the actual longer duration.

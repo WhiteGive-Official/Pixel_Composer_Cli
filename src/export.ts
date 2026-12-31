@@ -30,6 +30,9 @@ export interface Metadata {
   readonly preview: {
     readonly file: "preview.gif";
     readonly delayMs: number;
+    readonly frameDelaysMs: readonly number[];
+    readonly durationMs: number;
+    readonly minDelayClamped: boolean;
   };
   readonly frames: readonly FrameRect[];
 }
@@ -100,15 +103,125 @@ function nextPowerOfTwo(n: number): number {
   return p;
 }
 
-function quantizeRgb332(r: number, g: number, b: number): number {
-  const rq = Math.round((r / 255) * 7) * (255 / 7);
-  const gq = Math.round((g / 255) * 7) * (255 / 7);
-  const bq = Math.round((b / 255) * 3) * (255 / 3);
-  return (Math.round(rq) << 16) | (Math.round(gq) << 8) | Math.round(bq);
-}
+export const MIN_GIF_DELAY_CS = 2;
+const MAX_GIF_OPAQUE_COLORS = 255;
+const MAX_EXACT_COLOR_ENTRIES = 65_536;
+const MAX_NEAREST_CACHE_ENTRIES = 65_536;
 
 export function fpsToGifDelayCentiseconds(fps: number): number {
-  return Math.max(2, Math.round(100 / fps));
+  return Math.max(MIN_GIF_DELAY_CS, Math.round(100 / fps));
+}
+
+export function computeGifFrameDelaysCs(frameCount: number, fps: number): number[] {
+  if (!Number.isInteger(frameCount) || frameCount <= 0) {
+    throw new RangeError(`frameCount must be a positive integer (got ${frameCount})`);
+  }
+  if (!Number.isFinite(fps) || fps <= 0) {
+    throw new RangeError(`fps must be a positive finite number (got ${fps})`);
+  }
+  const delays: number[] = [];
+  let prevEndCs = 0;
+  for (let i = 0; i < frameCount; i++) {
+    const idealEndCs = Math.round(((i + 1) * 100) / fps);
+    const delayCs = Math.max(MIN_GIF_DELAY_CS, idealEndCs - prevEndCs);
+    delays.push(delayCs);
+    prevEndCs += delayCs;
+  }
+  return delays;
+}
+
+function buildGifPalette(frames: readonly Uint8Array[]): {
+  readonly palette: number[];
+  readonly activePaletteLen: number;
+  readonly colorToIndex: Map<number, number>;
+  readonly useLossless: boolean;
+} {
+  // Reserve index 0 as transparent.
+  const exactCounts = new Map<number, number>();
+  let overflowed = false;
+
+  for (const frame of frames) {
+    for (let i = 0; i < frame.length; i += 4) {
+      if (frame[i + 3]! < 128) continue;
+      const packed = (frame[i]! << 16) | (frame[i + 1]! << 8) | frame[i + 2]!;
+      const prev = exactCounts.get(packed);
+      if (prev !== undefined) {
+        exactCounts.set(packed, prev + 1);
+      } else if (exactCounts.size < MAX_EXACT_COLOR_ENTRIES) {
+        exactCounts.set(packed, 1);
+      } else {
+        overflowed = true;
+      }
+    }
+  }
+
+  const palette: number[] = [0x000000];
+  const colorToIndex = new Map<number, number>();
+
+  if (!overflowed && exactCounts.size <= MAX_GIF_OPAQUE_COLORS) {
+    const sorted = Array.from(exactCounts.keys()).sort((a, b) => a - b);
+    for (const color of sorted) {
+      colorToIndex.set(color, palette.length);
+      palette.push(color);
+    }
+    const activePaletteLen = palette.length;
+    const paddedSize = nextPowerOfTwo(activePaletteLen);
+    while (palette.length < paddedSize) {
+      palette.push(0x000000);
+    }
+    return { palette, activePaletteLen, colorToIndex, useLossless: true };
+  }
+
+  // >255 opaque colors: preserve exact high-frequency colors verbatim first.
+  // If there is a frequency tie at the 255th slot (e.g., flat gradients with count=1),
+  // spread the remaining slots deterministically across the tied colors sorted by RGB value.
+  const entries = Array.from(exactCounts.entries()).sort(
+    (a, b) => b[1] - a[1] || a[0] - b[0],
+  );
+  const cutoffCount = entries[MAX_GIF_OPAQUE_COLORS - 1]![1];
+  const chosen: number[] = [];
+  const tied: number[] = [];
+
+  for (const [color, count] of entries) {
+    if (count > cutoffCount) {
+      chosen.push(color);
+    } else if (count === cutoffCount) {
+      tied.push(color);
+    } else {
+      break;
+    }
+  }
+
+  const remaining = MAX_GIF_OPAQUE_COLORS - chosen.length;
+  if (remaining > 0) {
+    if (tied.length <= remaining) {
+      for (const color of tied) {
+        chosen.push(color);
+      }
+    } else {
+      for (let i = 0; i < remaining; i++) {
+        const idx =
+          remaining === 1
+            ? Math.floor(tied.length / 2)
+            : Math.round((i * (tied.length - 1)) / (remaining - 1));
+        chosen.push(tied[idx]!);
+      }
+    }
+  }
+
+  // Canonical order for active palette slots 1..activePaletteLen-1.
+  chosen.sort((a, b) => a - b);
+  for (const color of chosen) {
+    colorToIndex.set(color, palette.length);
+    palette.push(color);
+  }
+
+  const activePaletteLen = palette.length;
+  const paddedSize = nextPowerOfTwo(activePaletteLen);
+  while (palette.length < paddedSize) {
+    palette.push(0x000000);
+  }
+  return { palette, activePaletteLen, colorToIndex, useLossless: false };
 }
 
 export function encodeGif(
@@ -130,54 +243,18 @@ export function encodeGif(
     }
   }
 
-  // Reserve index 0 as transparent.
-  const uniqueColors = new Set<number>();
-  for (const frame of frames) {
-    for (let i = 0; i < frame.length; i += 4) {
-      if (frame[i + 3]! < 128) continue;
-      const packed = (frame[i]! << 16) | (frame[i + 1]! << 8) | frame[i + 2]!;
-      uniqueColors.add(packed);
-      if (uniqueColors.size > 255) break;
-    }
-    if (uniqueColors.size > 255) break;
+  const { palette, activePaletteLen, colorToIndex, useLossless } = buildGifPalette(frames);
+  const palR = new Uint8Array(activePaletteLen);
+  const palG = new Uint8Array(activePaletteLen);
+  const palB = new Uint8Array(activePaletteLen);
+  for (let i = 1; i < activePaletteLen; i++) {
+    const p = palette[i]!;
+    palR[i] = (p >> 16) & 0xff;
+    palG[i] = (p >> 8) & 0xff;
+    palB[i] = p & 0xff;
   }
 
-  const useLossless = uniqueColors.size <= 255;
-  const palette: number[] = [0x000000];
-  const colorToIndex = new Map<number, number>();
-
-  if (useLossless) {
-    const sorted = Array.from(uniqueColors).sort((a, b) => a - b);
-    for (const color of sorted) {
-      colorToIndex.set(color, palette.length);
-      palette.push(color);
-    }
-  } else {
-    // Popularity-capped fallback palette for frames with >255 opaque colors.
-    const counts = new Map<number, number>();
-    for (const frame of frames) {
-      for (let i = 0; i < frame.length; i += 4) {
-        if (frame[i + 3]! < 128) continue;
-        const q = quantizeRgb332(frame[i]!, frame[i + 1]!, frame[i + 2]!);
-        counts.set(q, (counts.get(q) ?? 0) + 1);
-      }
-    }
-    const topColors = Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-      .slice(0, 255)
-      .map(([color]) => color);
-    for (const color of topColors) {
-      colorToIndex.set(color, palette.length);
-      palette.push(color);
-    }
-  }
-
-  const paddedSize = nextPowerOfTwo(palette.length);
-  while (palette.length < paddedSize) {
-    palette.push(0x000000);
-  }
-
-  const delayCs = fpsToGifDelayCentiseconds(fps);
+  const delaysCs = computeGifFrameDelaysCs(frames.length, fps);
   const maxBytes = Math.max(4096, frames.length * pixelCount * 2 + 8192);
   const outBuf = Buffer.allocUnsafe(maxBytes);
   const writer = new GifWriter(outBuf, width, height, {
@@ -194,22 +271,26 @@ export function encodeGif(
     const b = packed & 0xff;
     let bestIdx = 1;
     let bestDist = Number.POSITIVE_INFINITY;
-    for (let i = 1; i < palette.length; i++) {
-      const p = palette[i]!;
-      const dr = r - ((p >> 16) & 0xff);
-      const dg = g - ((p >> 8) & 0xff);
-      const db = b - (p & 0xff);
+    // Search only active palette slots [1, activePaletteLen); ignore zero-padded tail.
+    for (let i = 1; i < activePaletteLen; i++) {
+      const dr = r - palR[i]!;
+      const dg = g - palG[i]!;
+      const db = b - palB[i]!;
       const dist = dr * dr + dg * dg + db * db;
       if (dist < bestDist) {
         bestDist = dist;
         bestIdx = i;
+        if (dist === 0) break;
       }
     }
-    nearestCache.set(packed, bestIdx);
+    if (nearestCache.size < MAX_NEAREST_CACHE_ENTRIES) {
+      nearestCache.set(packed, bestIdx);
+    }
     return bestIdx;
   };
 
-  for (const frame of frames) {
+  for (let f = 0; f < frames.length; f++) {
+    const frame = frames[f]!;
     const indexed = new Array<number>(pixelCount);
     for (let p = 0; p < pixelCount; p++) {
       const o = p * 4;
@@ -217,18 +298,20 @@ export function encodeGif(
         indexed[p] = 0;
         continue;
       }
-      if (useLossless) {
-        const packed = (frame[o]! << 16) | (frame[o + 1]! << 8) | frame[o + 2]!;
-        indexed[p] = colorToIndex.get(packed) ?? 0;
+      const packed = (frame[o]! << 16) | (frame[o + 1]! << 8) | frame[o + 2]!;
+      const exact = colorToIndex.get(packed);
+      if (exact !== undefined) {
+        indexed[p] = exact;
+      } else if (useLossless) {
+        indexed[p] = 0;
       } else {
-        const q = quantizeRgb332(frame[o]!, frame[o + 1]!, frame[o + 2]!);
-        indexed[p] = colorToIndex.get(q) ?? findNearestIndex(q);
+        indexed[p] = findNearestIndex(packed);
       }
     }
     writer.addFrame(0, 0, width, height, indexed, {
       transparent: 0,
       disposal: 2,
-      delay: delayCs,
+      delay: delaysCs[f]!,
     });
   }
 
@@ -253,6 +336,9 @@ export function buildMetadata(recipe: Recipe): Metadata {
       height: recipe.size,
     });
   }
+  const frameDelaysCs = computeGifFrameDelaysCs(recipe.frames, recipe.fps);
+  const frameDelaysMs = frameDelaysCs.map((cs) => cs * 10);
+  const durationMs = frameDelaysMs.reduce((sum, ms) => sum + ms, 0);
   return {
     effect: recipe.effect,
     frameWidth: recipe.size,
@@ -270,6 +356,9 @@ export function buildMetadata(recipe: Recipe): Metadata {
     preview: {
       file: "preview.gif",
       delayMs: fpsToGifDelayCentiseconds(recipe.fps) * 10,
+      frameDelaysMs,
+      durationMs,
+      minDelayClamped: recipe.fps > Math.floor(100 / MIN_GIF_DELAY_CS),
     },
     frames,
   };
