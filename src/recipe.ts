@@ -53,12 +53,12 @@ export interface GraphRecipe {
 export type Recipe = ShockwaveRecipe | GraphRecipe;
 
 export const RECIPE_LIMITS = {
-  size: { min: 16, max: 256 },
-  frames: { min: 1, max: 64 },
+  size: { min: 16, max: 1024 },
+  frames: { min: 1, max: 256 },
   fps: { min: 1, max: 60 },
   seed: { min: 0, max: 2_147_483_647 },
   palette: { min: 2, max: 256 },
-  maxTotalPixels: 1_048_576,
+  maxTotalPixels: 8_388_608,
 } as const;
 
 const COMMON_KEYS = new Set([

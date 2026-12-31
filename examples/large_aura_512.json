@@ -1,0 +1,76 @@
+{
+  "effect": "graph",
+  "width": 512,
+  "height": 512,
+  "frames": 16,
+  "fps": 16,
+  "seed": 551,
+  "palette": [
+    "#0B1026",
+    "#18264D",
+    "#2A4A80",
+    "#3E7CB1",
+    "#63B4D1",
+    "#8CE2E6",
+    "#C8F7F2",
+    "#FFFFFF"
+  ],
+  "nodes": [
+    {
+      "id": "outer_ring",
+      "type": "ring",
+      "inputs": {},
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 0, "value": 0.31, "easing": "easeInOut" },
+            { "frame": 8, "value": 0.35, "easing": "easeInOut" }
+          ]
+        },
+        "width": 0.04,
+        "softness": 0.35,
+        "brightness": 0.9
+      }
+    },
+    {
+      "id": "core",
+      "type": "circle",
+      "inputs": {},
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 0, "value": 0.14, "easing": "easeInOut" },
+            { "frame": 8, "value": 0.17, "easing": "easeInOut" }
+          ]
+        },
+        "softness": 0.45,
+        "brightness": 1.0
+      }
+    },
+    {
+      "id": "aura",
+      "type": "blend",
+      "inputs": { "base": "outer_ring", "layer": "core" },
+      "params": { "mode": "add", "opacity": 0.95 }
+    },
+    {
+      "id": "colored",
+      "type": "colorize",
+      "inputs": { "image": "aura" },
+      "params": { "mode": "smooth", "gamma": 0.9, "alphaThreshold": 0 }
+    },
+    {
+      "id": "outlined",
+      "type": "outline",
+      "inputs": { "image": "colored" },
+      "params": { "width": 3, "brightness": 0.18, "alpha": 0.95, "threshold": 0.12, "mode": "eight" }
+    }
+  ],
+  "output": "outlined"
+}

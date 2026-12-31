@@ -552,7 +552,7 @@ server.tool(
 
 server.tool(
   "pixelfx_render",
-  "Render a recipe (or with optional overrides) to PNG frames, spritesheet, GIF preview, metadata, and optional Godot 4 / Unity 6 engine atlas exports inside outRoot. Supports optional backend ('cpu' default, 'auto' with safe fallback, or 'webgpu' for paletteMap/paletteCycle/outline WGSL compute shaders).",
+  "Render a recipe (16..1024 px per side, 1..256 frames, max 8,388,608 total pixels; or with optional overrides) to PNG frames, spritesheet (auto multi-row grid above 4096 px wide), GIF preview, metadata, and optional Godot 4 / Unity 6 engine atlas exports (4096 px / 4,194,304 px budget) inside outRoot. Supports optional backend ('cpu' default, 'auto' with safe fallback, or 'webgpu' for paletteMap/paletteCycle/outline WGSL compute shaders).",
   {
     recipePath: z.string().min(1).optional(),
     recipe: z.record(z.unknown()).optional(),
@@ -671,7 +671,7 @@ server.tool(
 
 server.tool(
   "pixelfx_batch",
-  "Execute a batch manifest JSON inside locked workRoot/outRoot and return per-task results. Supports optional backend ('cpu' default, 'auto' with safe fallback, or 'webgpu' sharing a single GPU session across tasks).",
+  "Execute a batch manifest JSON inside locked workRoot/outRoot with bounded per-task write-and-release memory usage and return per-task results. Supports optional backend ('cpu' default, 'auto' with safe fallback, or 'webgpu' sharing a single GPU session across tasks).",
   {
     manifestPath: z.string().min(1).optional(),
     manifest: z.record(z.unknown()).optional(),

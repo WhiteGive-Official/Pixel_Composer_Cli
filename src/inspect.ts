@@ -200,6 +200,9 @@ export function parseFrameSelection(
   return dedupe(parsed);
 }
 
+export const PREVIEW_MAX_SIDE = 4096;
+export const PREVIEW_MAX_PIXELS = 4_194_304;
+
 export function renderPreview(
   recipe: Recipe,
   assets: ReadonlyMap<string, DecodedAsset> | undefined,
@@ -225,7 +228,6 @@ export function renderPreview(
   }
 
   const background: "dark" | "transparent" = options?.background ?? "dark";
-  const draw = createRenderer(recipe, assets);
   const { width: frameW, height: frameH } = getRecipeDimensions(recipe);
   const cellW = frameW * scale;
   const cellH = frameH * scale;
@@ -235,6 +237,12 @@ export function renderPreview(
       ? cellW
       : frameIndices.length * cellW + (frameIndices.length + 1) * pad;
   const height = layout === "single" ? cellH : cellH + pad * 2;
+  if (width > PREVIEW_MAX_SIDE || height > PREVIEW_MAX_SIDE || width * height > PREVIEW_MAX_PIXELS) {
+    throw new RangeError(
+      `Preview canvas ${width}x${height} (${width * height} pixels) exceeds limit (${PREVIEW_MAX_SIDE}px/side, ${PREVIEW_MAX_PIXELS} pixels); reduce scale or select fewer frames`,
+    );
+  }
+  const draw = createRenderer(recipe, assets);
   const out = new Uint8Array(width * height * 4);
 
   if (background === "dark") {

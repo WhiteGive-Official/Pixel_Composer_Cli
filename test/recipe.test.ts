@@ -114,7 +114,7 @@ test("enforces integer ranges on numeric fields", () => {
 
 test("enforces total pixel count limit", () => {
   assert.throws(
-    () => parseRecipe({ ...VALID_RECIPE, size: 256, frames: 17 }),
+    () => parseRecipe({ ...VALID_RECIPE, size: 1024, frames: 9 }),
     (err) => {
       assert.ok(err instanceof RecipeValidationError);
       assert.match(err.message, /total pixel count/);
@@ -122,10 +122,10 @@ test("enforces total pixel count limit", () => {
     },
   );
 
-  // Exactly at the limit should pass
-  const atLimit = parseRecipe({ ...VALID_RECIPE, size: 256, frames: 16 });
-  assert.equal(atLimit.size, 256);
-  assert.equal(atLimit.frames, 16);
+  // Exactly at the limit should pass (1024 * 1024 * 8 = 8,388,608)
+  const atLimit = parseRecipe({ ...VALID_RECIPE, size: 1024, frames: 8 });
+  assert.equal(atLimit.size, 1024);
+  assert.equal(atLimit.frames, 8);
 });
 
 test("rejects invalid palette formats", () => {

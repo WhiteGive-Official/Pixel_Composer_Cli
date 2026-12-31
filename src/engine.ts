@@ -1333,9 +1333,58 @@ export async function runBatchManifestAsync(
   );
 
   let workersUsed = 1;
-  const renderedMap = new Map<string, Uint8Array[]>();
-  const backendInfoMap = new Map<string, RenderBackendInfo>();
-  const renderErrors = new Map<string, string>();
+  const resultsById = new Map<string, BatchTaskResult>();
+
+  const makeCpuBackendInfo = (recipe: Recipe): RenderBackendInfo => ({
+    requestedBackend: "cpu",
+    actualBackend: "cpu",
+    hardwareAccelerated: false,
+    adapterKind: "none",
+    provider: "none",
+    gpuNodes: [],
+    cpuNodes:
+      recipe.effect === "graph"
+        ? getCompiledGraph(recipe).reachableOrder.map((n) => n.id)
+        : [recipe.effect],
+  });
+
+  // Immediately preflight, write artifacts, and release frame buffers per task so
+  // large-canvas multi-task batches never accumulate all tasks' RGBA data in RAM.
+  const writeAndRecordTask = (
+    entry: (typeof validEntries)[number],
+    frames: Uint8Array[],
+    bInfo: RenderBackendInfo | undefined,
+  ): void => {
+    const { task } = entry;
+    const { resolvedOut, hasEngineExport } = preflightBatchTaskOutput(
+      task,
+      entry.validated.recipe,
+      outBaseDir,
+      protectedList,
+      opts?.outRoot,
+    );
+    const exported = writeRenderedArtifacts(
+      entry.validated.recipe,
+      frames,
+      resolvedOut,
+      task.outDir,
+      hasEngineExport ? task.engineExport! : undefined,
+    );
+    const finalBInfo = bInfo ?? (backend === "cpu" ? makeCpuBackendInfo(entry.validated.recipe) : undefined);
+    resultsById.set(task.id, {
+      id: task.id,
+      status: "ok",
+      outDir: exported.outDir,
+      files: {
+        preview: exported.preview,
+        spritesheet: exported.spritesheet,
+        metadata: exported.metadata,
+        frames: exported.frames,
+      },
+      ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
+      ...(finalBInfo ? { backendInfo: finalBInfo } : {}),
+    });
+  };
 
   if (backend !== undefined && backend !== "cpu") {
     // Run GPU-assisted batch tasks sequentially sharing one GpuSession to avoid
@@ -1367,11 +1416,15 @@ export async function runBatchManifestAsync(
               : {}),
           },
         );
-        backendInfoMap.set(entry.task.id, gpuAttempt.backendInfo);
-        renderedMap.set(entry.task.id, gpuAttempt.frames);
         workersUsed = Math.max(workersUsed, gpuAttempt.workersUsed);
+        writeAndRecordTask(entry, gpuAttempt.frames, gpuAttempt.backendInfo);
       } catch (err) {
-        renderErrors.set(entry.task.id, err instanceof Error ? err.message : String(err));
+        resultsById.set(entry.task.id, {
+          id: entry.task.id,
+          status: "error",
+          outDir: entry.task.outDir,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
   } else if (validEntries.length === 1) {
@@ -1390,10 +1443,15 @@ export async function runBatchManifestAsync(
         only.validated.assets,
         workers,
       );
-      renderedMap.set(only.task.id, res.frames);
       workersUsed = res.workersUsed;
+      writeAndRecordTask(only, res.frames, undefined);
     } catch (err) {
-      renderErrors.set(only.task.id, err instanceof Error ? err.message : String(err));
+      resultsById.set(only.task.id, {
+        id: only.task.id,
+        status: "error",
+        outDir: only.task.outDir,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   } else if (validEntries.length >= 2) {
     const concurrency = Math.min(workers, Math.max(1, os.availableParallelism()), validEntries.length);
@@ -1430,9 +1488,15 @@ export async function runBatchManifestAsync(
               throw new Error(`Worker render missing output frame ${f}`);
             }
           }
-          renderedMap.set(entry.task.id, ordered);
+          // Main thread writes artifacts immediately and releases RGBA buffers before next task.
+          writeAndRecordTask(entry, ordered, undefined);
         } catch (err) {
-          renderErrors.set(entry.task.id, err instanceof Error ? err.message : String(err));
+          resultsById.set(entry.task.id, {
+            id: entry.task.id,
+            status: "error",
+            outDir: entry.task.outDir,
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
       }
     };
@@ -1440,26 +1504,25 @@ export async function runBatchManifestAsync(
     await Promise.all(Array.from({ length: concurrency }, () => runWorkerLoop()));
   }
 
-  // Main thread writes all output artifacts sequentially in original manifest order.
+  // Assemble report in original manifest order.
   const results: BatchTaskResult[] = [];
   let succeeded = 0;
   let failed = 0;
 
   for (const entry of preparedTasks) {
     const { task } = entry;
-    const preError = entry.error ?? renderErrors.get(task.id);
-    if (preError !== undefined || !entry.validated) {
+    if (entry.error !== undefined || !entry.validated) {
       failed++;
       results.push({
         id: task.id,
         status: "error",
         outDir: task.outDir,
-        error: preError ?? "Unknown batch preparation error",
+        error: entry.error ?? "Unknown batch preparation error",
       });
       continue;
     }
-    const frames = renderedMap.get(task.id);
-    if (!frames) {
+    const recorded = resultsById.get(task.id);
+    if (!recorded) {
       failed++;
       results.push({
         id: task.id,
@@ -1469,60 +1532,12 @@ export async function runBatchManifestAsync(
       });
       continue;
     }
-    try {
-      const { resolvedOut, hasEngineExport } = preflightBatchTaskOutput(
-        task,
-        entry.validated.recipe,
-        outBaseDir,
-        protectedList,
-        opts?.outRoot,
-      );
-      const exported = writeRenderedArtifacts(
-        entry.validated.recipe,
-        frames,
-        resolvedOut,
-        task.outDir,
-        hasEngineExport ? task.engineExport! : undefined,
-      );
+    if (recorded.status === "ok") {
       succeeded++;
-      const bInfo: RenderBackendInfo | undefined =
-        backendInfoMap.get(task.id) ??
-        (backend === "cpu"
-          ? {
-              requestedBackend: "cpu",
-              actualBackend: "cpu",
-              hardwareAccelerated: false,
-              adapterKind: "none",
-              provider: "none",
-              gpuNodes: [],
-              cpuNodes:
-                entry.validated.recipe.effect === "graph"
-                  ? getCompiledGraph(entry.validated.recipe).reachableOrder.map((n) => n.id)
-                  : [entry.validated.recipe.effect],
-            }
-          : undefined);
-      results.push({
-        id: task.id,
-        status: "ok",
-        outDir: exported.outDir,
-        files: {
-          preview: exported.preview,
-          spritesheet: exported.spritesheet,
-          metadata: exported.metadata,
-          frames: exported.frames,
-        },
-        ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
-        ...(bInfo ? { backendInfo: bInfo } : {}),
-      });
-    } catch (err) {
+    } else {
       failed++;
-      results.push({
-        id: task.id,
-        status: "error",
-        outDir: task.outDir,
-        error: err instanceof Error ? err.message : String(err),
-      });
     }
+    results.push(recorded);
   }
 
   return {

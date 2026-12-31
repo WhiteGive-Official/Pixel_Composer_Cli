@@ -1,10 +1,10 @@
-# PixelFX（P3 面向 Agent 的节点引擎）
+# PixelFX（面向 Agent 的像素特效节点引擎）
 
 [English](README.md) | 简体中文
 
-面向 AI Agent 设计的轻量级、确定性、纯 CPU 像素特效节点引擎。
+面向 AI Agent 设计的轻量级、确定性像素特效节点引擎——默认 CPU 执行，可选 `worker_threads` 多线程并行与可选 WebGPU 计算加速。
 
-核心 CLI 完全基于 Node.js 24 + TypeScript 离线运行，仅依赖两个纯 JavaScript 运行时包（`pngjs`、`omggif`），无需 GameMaker、浏览器、GPU 或任何外部 API。可选且独立安装的 **stdio MCP 服务**位于 [`mcp/`](mcp/)，可分发的 **Agent Skill** 位于 [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKILL.md)。
+核心 CLI 完全基于 Node.js 24 + TypeScript 离线运行，仅强依赖两个纯 JavaScript 运行时包（`pngjs`、`omggif`），无需 GameMaker、浏览器、GPU 或任何外部 API。显式请求时可通过可选 `webgpu` 原生扩展加速 `paletteMap`、`paletteCycle` 与 `outline`。可选且独立安装的 **stdio MCP 服务**位于 [`mcp/`](mcp/)，可分发的 **Agent Skill** 位于 [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKILL.md)。
 
 ## 环境要求
 
@@ -166,6 +166,8 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`examples/sword_palette_map.json`](examples/sword_palette_map.json) | `graph` | 静态 | P5.2 彩色 PNG 素材（`examples/assets/crystal_sword.png`）经 `paletteMap` 最近 RGB 匹配至 `twilight_cga` |
 | [`examples/lava_cycle.json`](examples/lava_cycle.json) | `graph` | 循环 | P5.2 静止熔岩地形经 `paletteCycle` 实现 `molten_lava` 色带无缝循环流动 |
 | [`examples/lava_variants.json`](examples/lava_variants.json) | 变体清单 | — | P5.2 基于 `lava_cycle` 的 `ocean_caustics`、`cyber_neon` 与反向 `rainbow_prism`（`overrides.nodePalettes`）多套配色变体 |
+| [`examples/large_aura_512.json`](examples/large_aura_512.json) | `graph` | 循环 | P5.5 大画布 `512×512×16` 脉动光环（含可 GPU 加速的 `outline`） |
+| [`examples/long_cycle_128.json`](examples/long_cycle_128.json) | `graph` | 循环 | P5.5 长动画 `128×128×128` 循环换色示例（`000.png..127.png`，自动网格 `spritesheet`） |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | 变体清单 | — | 苍蓝与翠绿火焰变体定义 |
 | [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | 变体清单 | — | `cloudscape` 晴空与晚霞纯换色变体（形状与节奏完全一致） |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | 批量清单 | — | 批量渲染两份火焰变体与水晶剑光晕示例 |
@@ -195,7 +197,14 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 
 ## 画布尺寸与边界采样
 
-- `graph` 配方支持方形 `"size"`，或成对的 `"width"` 与 `"height"`（范围均为 `16..256` 的整数；禁止混填 `"size"` 与 `"width"`/`"height"`，也禁止仅填其一）。总像素预算保持 `width × height × frames ≤ 1,048,576`（例如 `128×256` 与 `256×128` 最多支持 `32` 帧）。
+- `graph` 配方支持方形 `"size"`，或成对的 `"width"` 与 `"height"`（范围均为 `16..1024` 的整数；禁止混填 `"size"` 与 `"width"`/`"height"`，也禁止仅填其一）。联合总像素预算为 `width × height × frames ≤ 8,388,608`（`frames` 范围 `1..256`，支持 `1024×1024×8`、`512×512×32`、`256×256×128`、`128×128×256`、`1024×256×32`、`256×1024×32` 等组合）。
+- **帧命名与雪碧图排布**：`<= 100` 帧保持两位补零（`00.png..99.png`）；`101..256` 帧自动切换三位补零（`000.png..255.png`）以保证字典序排序。`spritesheet.png` 在 `width × frames <= 4096`（或旧预算 `frames <= 64 && max(width, height) <= 256 && width × height × frames <= 1,048,576`）时保持原有横向单行（`layout: "horizontal"`），更宽的新配方自动折行为多行网格（`layout: "grid"`，宽度 `<= 4096 px`，`metadata.json` 记录精确 `columns`、`rows`、`x`、`y`）。
+- **预览与批量内存保护**：`preview` 在分配缓冲前限制输出不超过 `4096 px/边` 与 `4,194,304` 像素（超限时提示降低 `scale` 或减少帧数）。异步 `batch` 改为单任务完成即预检写盘并立即释放 RGBA 缓冲，不再累积全批 32 任务的帧内存，同时保留全局输入防覆盖、失败隔离与按清单原序返回。
+- **P5.5 本机 RTX 5060 Laptop GPU 扩容实测**（`node scripts/benchmark-scaling.ts --out output/p55/scaling_bench.json`，独立子进程逐级测量，复用正式配方解析与默认参数、通过非退化及动态变化校验、验证 CPU/GPU/worker 逐帧 `diffBytes === 0`、使用正式 `composeSpritesheet` 与真实磁盘导出、记录系统峰值 `maxRSS`，15.2 GB RAM）：
+  - **4M 像素**（`16 MiB` RGBA）：`light 512×512×16` CPU `185.73 ms` / GPU 热运行 **`82.33 ms`**（`2.26×`，`grid 2048×2048`，编码 `437.90 ms`，完整导出 `440.59 ms`，峰值 RSS `362.21 MB`）；`light 1024×1024×4` CPU `239.91 ms` / GPU 热运行 **`69.85 ms`**（`3.43×`，`horizontal 4096×1024`，完整导出 `396.70 ms`，峰值 RSS `368.15 MB`）；`light 128×128×256` CPU `188.15 ms` / GPU 热运行 **`130.81 ms`**（`1.44×`，`grid 2048×2048`，完整导出 `634.10 ms`，峰值 RSS `381.04 MB`）；`png 512×512×16` CPU `156.91 ms` / GPU 热运行 **`17.52 ms`**（`8.95×`，峰值 RSS `346.98 MB`）；`pal 512×512×16` CPU `124.71 ms` / GPU 热运行 **`45.73 ms`**（`2.73×`）；`dyn 512×512×16` CPU `599.54 ms`（完整导出 `632.14 ms`，峰值 RSS `206.52 MB`）。
+  - **8M 像素**（`32 MiB` RGBA，最终选定上限）：`light 512×512×32` CPU `401.85 ms` / GPU 热运行 **`151.09 ms`**（`2.66×`） / `workers=4` **`257.47 ms`**（`1.56×`，`grid 3072×3072`，完整导出 `891.48 ms`，峰值 RSS `612.35 MB`）；`dyn 512×512×32` CPU `1,185.62 ms` / `workers=4` **`563.40 ms`**（`2.10×`，`grid 3072×3072`，完整导出 `1,472.32 ms`，峰值 RSS `445.72 MB`）；`pal 1024×1024×8` CPU `259.58 ms` / GPU 热运行 **`54.42 ms`**（`4.77×`） / `workers=4` `260.68 ms`（`1.00×`，`grid 3072×3072`，完整导出 `1,117.51 ms`，峰值 RSS `629.19 MB`）。
+  - **16M 像素**（`64 MiB` RGBA，按 schema 补全默认参数的探索性 CPU 实测，暂不放开）：`dyn 512×512×64` CPU `2,638.67 ms` + 编码 `2,457.87 ms`（合计 `5.10 s`，`grid 4096×4096`，峰值 RSS `412.28 MB`）；`light 1024×1024×16` CPU `1,014.59 ms` + 编码 `1,550.49 ms`（峰值 RSS `390.55 MB`）；`pal 1024×1024×16` CPU `429.69 ms` + 编码 `2,052.70 ms`（峰值 RSS `401.54 MB`）。
+  - 引擎图集上限保持单边 `4096 px` / 总像素 `4,194,304`；超限序列（如 `1024×1024×8`）在渲染及写盘前明确拒绝，零残留文件。
 - 归一化 `x`/`y` 坐标分别按宽、高换算；`circle` 与 `ring` 半径（以及描边宽度/曲率与粒子发射半径）按短边 `min(width, height)` 换算，保证矩形画布上依然保持正圆。`png` 保持素材原始比例。
 - `transform` 与 `displace` 提供显式 `"boundary"` 枚举参数（默认 `"transparent"`，可选 `"clamp"` 或 `"wrap"`），采样保持最近邻像素硬边。需注意：`"wrap"` 仅在位移或扭曲越界时做周期取样以避免意外透明缺口，**不代表任意画面天然可空间无缝平铺**，且空间平铺与时间循环（`"loop": true`）是两个独立概念。
 

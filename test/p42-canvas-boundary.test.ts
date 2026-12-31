@@ -56,7 +56,7 @@ function makePatternImage(w: number, h: number): Uint8Array {
   return buf;
 }
 
-test("recipe validation supports paired width/height, enforces 1048576 pixel budget, and forbids mixing with size", () => {
+test("recipe validation supports paired width/height, enforces 8388608 pixel budget, and forbids mixing with size", () => {
   const minimalGraph = {
     effect: "graph",
     frames: 32,
@@ -67,20 +67,20 @@ test("recipe validation supports paired width/height, enforces 1048576 pixel bud
     output: "c",
   };
 
-  // 128x256x32 = 1,048,576 -> allowed
-  const portraitOk = parseRecipe({ ...minimalGraph, width: 128, height: 256 });
-  assert.deepEqual(getRecipeDimensions(portraitOk), { width: 128, height: 256 });
+  // 512x512x32 = 8,388,608 -> allowed
+  const portraitOk = parseRecipe({ ...minimalGraph, width: 256, height: 1024 });
+  assert.deepEqual(getRecipeDimensions(portraitOk), { width: 256, height: 1024 });
 
-  // 256x128x32 = 1,048,576 -> allowed
-  const landscapeOk = parseRecipe({ ...minimalGraph, width: 256, height: 128 });
-  assert.deepEqual(getRecipeDimensions(landscapeOk), { width: 256, height: 128 });
+  // 1024x256x32 = 8,388,608 -> allowed
+  const landscapeOk = parseRecipe({ ...minimalGraph, width: 1024, height: 256 });
+  assert.deepEqual(getRecipeDimensions(landscapeOk), { width: 1024, height: 256 });
 
-  // 128x256x33 = 1,081,344 -> rejected
+  // 256x1024x33 = 8,650,752 -> rejected
   assert.throws(
-    () => parseRecipe({ ...minimalGraph, width: 128, height: 256, frames: 33 }),
+    () => parseRecipe({ ...minimalGraph, width: 256, height: 1024, frames: 33 }),
     (err) => {
       assert.ok(err instanceof RecipeValidationError);
-      assert.match(err.message, /128x256x33.*exceeds limit 1048576/);
+      assert.match(err.message, /256x1024x33.*exceeds limit 8388608/);
       return true;
     },
   );
@@ -91,8 +91,8 @@ test("recipe validation supports paired width/height, enforces 1048576 pixel bud
     [{ ...minimalGraph, size: 64, width: 64 }, /cannot mix "size"/],
     [{ ...minimalGraph, width: 64 }, /together/],
     [{ ...minimalGraph, height: 64 }, /together/],
-    [{ ...minimalGraph, width: 15, height: 64 }, /between 16 and 256/],
-    [{ ...minimalGraph, width: 64, height: 257 }, /between 16 and 256/],
+    [{ ...minimalGraph, width: 15, height: 64 }, /between 16 and 1024/],
+    [{ ...minimalGraph, width: 64, height: 1025 }, /between 16 and 1024/],
     [
       {
         effect: "shockwave",

@@ -1,10 +1,10 @@
-# PixelFX (P3 Agent-Ready Node Engine)
+# PixelFX (Agent-Ready Pixel VFX Node Engine)
 
 English | [简体中文](README.zh-CN.md)
 
-Lightweight, deterministic, CPU-only pixel-art VFX node engine designed for AI agents.
+Lightweight, deterministic pixel-art VFX node engine designed for AI agents — CPU by default, with optional `worker_threads` parallelism and optional WebGPU compute acceleration.
 
-The core CLI runs completely offline on Node.js 24 + TypeScript with only two pure-JS runtime dependencies (`pngjs`, `omggif`) — no GameMaker, browser, GPU, or external APIs required. An optional, independently installed **stdio MCP server** lives under [`mcp/`](mcp/), and a distributable **Agent Skill** lives under [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKILL.md).
+The core CLI runs completely offline on Node.js 24 + TypeScript with only two required pure-JS runtime dependencies (`pngjs`, `omggif`); no GameMaker, browser, GPU, or external APIs are required. An optional `webgpu` native addon accelerates `paletteMap`, `paletteCycle`, and `outline` when explicitly requested. An optional, independently installed **stdio MCP server** lives under [`mcp/`](mcp/), and a distributable **Agent Skill** lives under [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKILL.md).
 
 ## Requirements
 
@@ -166,6 +166,8 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 | [`examples/sword_palette_map.json`](examples/sword_palette_map.json) | `graph` | Static | P5.2 colorful PNG sprite (`examples/assets/crystal_sword.png`) nearest-RGB matched to `twilight_cga` via `paletteMap` |
 | [`examples/lava_cycle.json`](examples/lava_cycle.json) | `graph` | Loop | P5.2 static magma terrain with cyclic `molten_lava` band animation via `paletteCycle` |
 | [`examples/lava_variants.json`](examples/lava_variants.json) | spec | — | P5.2 `ocean_caustics`, `cyber_neon`, and reverse `rainbow_prism` (`overrides.nodePalettes`) variants for `lava_cycle` |
+| [`examples/large_aura_512.json`](examples/large_aura_512.json) | `graph` | Loop | P5.5 large `512×512×16` pulsing energy aura with `outline` (GPU-acceleratable) |
+| [`examples/long_cycle_128.json`](examples/long_cycle_128.json) | `graph` | Loop | P5.5 long `128×128×128` cyclic palette animation (`000.png..127.png`, auto grid spritesheet) |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | spec | — | Azure & emerald fire variant definitions |
 | [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | spec | — | Clear sky vs sunset palette-only swap for `cloudscape` |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | manifest | — | Batch manifest rendering two fire variants + sword glow |
@@ -195,7 +197,14 @@ Run `node src/cli.ts describe <type>` for authoritative live ports, defaults, ra
 
 ## Canvas Dimensions & Boundary Sampling
 
-- `graph` recipes support either square `"size"` or paired `"width"` and `"height"` (integers in `16..256`; mixing `"size"` with `"width"`/`"height"` or omitting one side is rejected). Total pixel budget remains `width × height × frames ≤ 1,048,576` (e.g., `128×256` and `256×128` support up to `32` frames).
+- `graph` recipes support either square `"size"` or paired `"width"` and `"height"` (integers in `16..1024`; mixing `"size"` with `"width"`/`"height"` or omitting one side is rejected). Total pixel budget is `width × height × frames ≤ 8,388,608` (e.g., `1024×1024×8`, `512×512×32`, `256×256×128`, `128×128×256`, `1024×256×32`, `256×1024×32`; `frames` in `1..256`).
+- **Frame naming & spritesheet layout**: sequences up to `100` frames keep 2-digit filenames (`00.png..99.png`); `101..256` frames zero-pad to 3 digits (`000.png..255.png`) for lexicographical sorting. Spritesheets keep legacy `layout: "horizontal"` when `width × frames <= 4096` (or legacy `frames <= 64 && max(width, height) <= 256 && width × height × frames <= 1,048,576`), and automatically wrap wider new outputs into `layout: "grid"` (`<= 4096 px` wide, with exact `columns`, `rows`, `x`, `y` in `metadata.json`).
+- **Preview & batch memory guards**: `preview` enforces `<= 4096 px/side` and `<= 4,194,304` pixels before allocating output buffers. Async `batch` writes artifacts and releases RGBA buffers per completed task immediately (never holding all 32 tasks' frames in RAM), preserving full preflight checks, cross-task input protection, failed-task isolation, and manifest-order results.
+- **P5.5 RTX 5060 Laptop GPU scaling measurements** (`node scripts/benchmark-scaling.ts --out output/p55/scaling_bench.json`, isolated child process per case, formal recipes with schema defaults, non-degeneration checks, `diffBytes === 0` parity verified for CPU/GPU/workers, formal `composeSpritesheet`, OS `maxRSS` peak RSS, 15.2 GB RAM):
+  - **4M pixels** (`16 MiB` raw RGBA): `light 512×512×16` CPU `185.73 ms` / GPU warm **`82.33 ms`** (`2.26×`, `grid 2048×2048`, encode `437.90 ms`, export `440.59 ms`, peak RSS `362.21 MB`); `light 1024×1024×4` CPU `239.91 ms` / GPU warm **`69.85 ms`** (`3.43×`, `horizontal 4096×1024`, export `396.70 ms`, peak RSS `368.15 MB`); `light 128×128×256` CPU `188.15 ms` / GPU warm **`130.81 ms`** (`1.44×`, `grid 2048×2048`, export `634.10 ms`, peak RSS `381.04 MB`); `png 512×512×16` CPU `156.91 ms` / GPU warm **`17.52 ms`** (`8.95×`, peak RSS `346.98 MB`); `pal 512×512×16` CPU `124.71 ms` / GPU warm **`45.73 ms`** (`2.73×`); `dyn 512×512×16` CPU `599.54 ms` (`export 632.14 ms`, peak RSS `206.52 MB`).
+  - **8M pixels** (`32 MiB` raw RGBA, chosen final budget): `light 512×512×32` CPU `401.85 ms` / GPU warm **`151.09 ms`** (`2.66×`) / `workers=4` **`257.47 ms`** (`1.56×`, `grid 3072×3072`, export `891.48 ms`, peak RSS `612.35 MB`); `dyn 512×512×32` CPU `1,185.62 ms` / `workers=4` **`563.40 ms`** (`2.10×`, `grid 3072×3072`, export `1,472.32 ms`, peak RSS `445.72 MB`); `pal 1024×1024×8` CPU `259.58 ms` / GPU warm **`54.42 ms`** (`4.77×`) / `workers=4` `260.68 ms` (`1.00×`, `grid 3072×3072`, export `1,117.51 ms`, peak RSS `629.19 MB`).
+  - **16M pixels** (`64 MiB` raw RGBA, exploratory CPU-only with schema defaults, intentionally **not** enabled yet): `dyn 512×512×64` CPU `2,638.67 ms` + encode `2,457.87 ms` (`5.10 s` total, `grid 4096×4096`, peak RSS `412.28 MB`); `light 1024×1024×16` CPU `1,014.59 ms` + encode `1,550.49 ms` (peak RSS `390.55 MB`); `pal 1024×1024×16` CPU `429.69 ms` + encode `2,052.70 ms` (peak RSS `401.54 MB`).
+  - Engine atlas limits stay `4096 px/side` and `4,194,304` total pixels; sequences that overflow (e.g., `1024×1024×8`) are rejected before rendering or writing.
 - Normalized `x`/`y` coordinates scale by `width` and `height` separately; `circle` and `ring` radii (plus stroke width/curve and emitter radius) scale by the short side `min(width, height)` so circles stay round on non-square canvases. `png` preserves aspect ratio.
 - `transform` and `displace` accept an optional `"boundary"` enum (`"transparent"` default, `"clamp"`, or `"wrap"`). Sampling stays nearest-neighbor (crisp pixel edges). Note that `"wrap"` sampling prevents out-of-bounds transparent gaps during shifts/warps, but **does NOT by itself make arbitrary artwork spatially tileable**, and spatial tiling is distinct from temporal looping (`"loop": true`).
 

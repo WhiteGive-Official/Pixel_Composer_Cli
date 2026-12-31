@@ -273,27 +273,79 @@ export function computeGridAtlasLayout(
     );
   }
 
-  const rawCols =
-    options?.columns !== undefined
-      ? options.columns
-      : Math.ceil(Math.sqrt((frameCount * frameHeight) / Math.max(1, frameWidth)));
-  const columns = Math.max(1, Math.min(frameCount, rawCols));
-  const rows = Math.ceil(frameCount / columns);
+  const evalCols = (cols: number) => {
+    const r = Math.ceil(frameCount / cols);
+    const tw = cols * frameWidth + (cols - 1) * padding;
+    const th = r * frameHeight + (r - 1) * padding;
+    const valid =
+      tw <= ENGINE_ATLAS_LIMITS.maxSide &&
+      th <= ENGINE_ATLAS_LIMITS.maxSide &&
+      tw * th <= ENGINE_ATLAS_LIMITS.maxPixels;
+    return { columns: cols, rows: r, textureWidth: tw, textureHeight: th, valid };
+  };
 
-  const textureWidth = columns * frameWidth + (columns - 1) * padding;
-  const textureHeight = rows * frameHeight + (rows - 1) * padding;
-
-  if (
-    textureWidth > ENGINE_ATLAS_LIMITS.maxSide ||
-    textureHeight > ENGINE_ATLAS_LIMITS.maxSide ||
-    textureWidth * textureHeight > ENGINE_ATLAS_LIMITS.maxPixels
-  ) {
-    throw new RangeError(
-      `Atlas dimensions ${textureWidth}x${textureHeight} (${textureWidth * textureHeight} px) exceed limit (${ENGINE_ATLAS_LIMITS.maxSide}px per side, ${ENGINE_ATLAS_LIMITS.maxPixels} total px)`,
-    );
+  if (options?.columns !== undefined) {
+    const columns = Math.max(1, Math.min(frameCount, options.columns));
+    const res = evalCols(columns);
+    if (!res.valid) {
+      throw new RangeError(
+        `Atlas dimensions ${res.textureWidth}x${res.textureHeight} (${res.textureWidth * res.textureHeight} px) exceed limit (${ENGINE_ATLAS_LIMITS.maxSide}px per side, ${ENGINE_ATLAS_LIMITS.maxPixels} total px)`,
+      );
+    }
+    return {
+      textureWidth: res.textureWidth,
+      textureHeight: res.textureHeight,
+      columns: res.columns,
+      rows: res.rows,
+      padding,
+    };
   }
 
-  return { textureWidth, textureHeight, columns, rows, padding };
+  const maxAutoCols = Math.max(1, Math.min(frameCount, ENGINE_ATLAS_LIMITS.maxColumns));
+  const balancedCols = Math.ceil(Math.sqrt((frameCount * frameHeight) / Math.max(1, frameWidth)));
+  const preferredCols = Math.max(1, Math.min(maxAutoCols, balancedCols));
+  const preferred = evalCols(preferredCols);
+  if (preferred.valid) {
+    return {
+      textureWidth: preferred.textureWidth,
+      textureHeight: preferred.textureHeight,
+      columns: preferred.columns,
+      rows: preferred.rows,
+      padding,
+    };
+  }
+
+  // Fallback search for a fitting layout within [1, maxAutoCols] (handles padding & partial last rows).
+  let best: ReturnType<typeof evalCols> | null = null;
+  for (let c = 1; c <= maxAutoCols; c++) {
+    const cand = evalCols(c);
+    if (!cand.valid) continue;
+    if (!best) {
+      best = cand;
+      continue;
+    }
+    const candArea = cand.textureWidth * cand.textureHeight;
+    const bestArea = best.textureWidth * best.textureHeight;
+    const candDiff = Math.abs(cand.textureWidth - cand.textureHeight);
+    const bestDiff = Math.abs(best.textureWidth - best.textureHeight);
+    if (candArea < bestArea || (candArea === bestArea && candDiff < bestDiff)) {
+      best = cand;
+    }
+  }
+
+  if (best) {
+    return {
+      textureWidth: best.textureWidth,
+      textureHeight: best.textureHeight,
+      columns: best.columns,
+      rows: best.rows,
+      padding,
+    };
+  }
+
+  throw new RangeError(
+    `Atlas dimensions ${preferred.textureWidth}x${preferred.textureHeight} (${preferred.textureWidth * preferred.textureHeight} px) exceed limit (${ENGINE_ATLAS_LIMITS.maxSide}px per side, ${ENGINE_ATLAS_LIMITS.maxPixels} total px)`,
+  );
 }
 
 export function composeGridAtlas(
@@ -474,18 +526,21 @@ export function buildUnity6Metadata(
       x: manifest.pivot.x,
       y: Number((1 - manifest.pivot.y).toFixed(6)),
     },
-    frames: manifest.frames.map((f) => ({
-      index: f.index,
-      name: `${manifest.animation}_${String(f.index).padStart(2, "0")}`,
-      // Convert top-left PNG rect origin into Unity bottom-left Sprite.Create rect origin.
-      rect: {
-        x: f.x,
-        y: texH - f.y - f.height,
-        width: f.width,
-        height: f.height,
-      },
-      durationMs: f.durationMs,
-    })),
+    frames: manifest.frames.map((f) => {
+      const digits = Math.max(2, String(Math.max(0, manifest.frameCount - 1)).length);
+      return {
+        index: f.index,
+        name: `${manifest.animation}_${String(f.index).padStart(digits, "0")}`,
+        // Convert top-left PNG rect origin into Unity bottom-left Sprite.Create rect origin.
+        rect: {
+          x: f.x,
+          y: texH - f.y - f.height,
+          width: f.width,
+          height: f.height,
+        },
+        durationMs: f.durationMs,
+      };
+    }),
   };
 }
 

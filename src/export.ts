@@ -27,7 +27,9 @@ export interface Metadata {
     readonly file: "spritesheet.png";
     readonly width: number;
     readonly height: number;
-    readonly layout: "horizontal";
+    readonly layout: "horizontal" | "grid";
+    readonly columns?: number;
+    readonly rows?: number;
   };
   readonly preview: {
     readonly file: "preview.gif";
@@ -65,20 +67,73 @@ export function encodePng(rgba: Uint8Array, width: number, height: number): Buff
   return PNG.sync.write(png, { colorType: 6 });
 }
 
+export const MAX_HORIZONTAL_SPRITESHEET_WIDTH = 4096;
+
+export interface SpritesheetLayout {
+  readonly layout: "horizontal" | "grid";
+  readonly columns: number;
+  readonly rows: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export function resolveSpritesheetLayout(
+  frameCount: number,
+  frameWidth: number,
+  frameHeight: number,
+): SpritesheetLayout {
+  if (!Number.isInteger(frameCount) || frameCount <= 0) {
+    throw new RangeError(`Cannot compose spritesheet from ${frameCount} frames`);
+  }
+  const singleRowWidth = frameWidth * frameCount;
+  // Preserve exact single-row horizontal layout for legacy recipe ranges (<= 1M px) and narrow sheets.
+  const keepHorizontal =
+    singleRowWidth <= MAX_HORIZONTAL_SPRITESHEET_WIDTH ||
+    (frameCount <= 64 &&
+      Math.max(frameWidth, frameHeight) <= 256 &&
+      frameWidth * frameHeight * frameCount <= 1_048_576);
+  if (keepHorizontal) {
+    return {
+      layout: "horizontal",
+      columns: frameCount,
+      rows: 1,
+      width: singleRowWidth,
+      height: frameHeight,
+    };
+  }
+  const maxColsForWidth = Math.max(1, Math.floor(MAX_HORIZONTAL_SPRITESHEET_WIDTH / frameWidth));
+  const balancedCols = Math.ceil(Math.sqrt((frameCount * frameHeight) / Math.max(1, frameWidth)));
+  const columns = Math.max(1, Math.min(frameCount, maxColsForWidth, balancedCols));
+  const rows = Math.ceil(frameCount / columns);
+  return {
+    layout: "grid",
+    columns,
+    rows,
+    width: columns * frameWidth,
+    height: rows * frameHeight,
+  };
+}
+
 export function composeSpritesheet(
   frames: readonly Uint8Array[],
   frameWidth: number,
   frameHeight: number = frameWidth,
-): { readonly width: number; readonly height: number; readonly rgba: Uint8Array } {
+): {
+  readonly width: number;
+  readonly height: number;
+  readonly layout: "horizontal" | "grid";
+  readonly columns: number;
+  readonly rows: number;
+  readonly rgba: Uint8Array;
+} {
   if (frames.length === 0) {
     throw new RangeError("Cannot compose spritesheet from 0 frames");
   }
   const expectedFrameLen = frameWidth * frameHeight * 4;
-  const width = frameWidth * frames.length;
-  const height = frameHeight;
-  const out = new Uint8Array(width * height * 4);
+  const spec = resolveSpritesheetLayout(frames.length, frameWidth, frameHeight);
+  const out = new Uint8Array(spec.width * spec.height * 4);
   const rowBytes = frameWidth * 4;
-  const sheetRowBytes = width * 4;
+  const sheetRowBytes = spec.width * 4;
 
   for (let i = 0; i < frames.length; i++) {
     const frame = frames[i]!;
@@ -87,15 +142,25 @@ export function composeSpritesheet(
         `Invalid frame ${i} buffer length: expected ${expectedFrameLen}, got ${frame.length}`,
       );
     }
-    const dstXOffset = i * rowBytes;
+    const col = i % spec.columns;
+    const row = Math.floor(i / spec.columns);
+    const dstXOffset = col * rowBytes;
+    const dstYBase = row * frameHeight;
     for (let y = 0; y < frameHeight; y++) {
       const srcStart = y * rowBytes;
-      const dstStart = y * sheetRowBytes + dstXOffset;
+      const dstStart = (dstYBase + y) * sheetRowBytes + dstXOffset;
       out.set(frame.subarray(srcStart, srcStart + rowBytes), dstStart);
     }
   }
 
-  return { width, height, rgba: out };
+  return {
+    width: spec.width,
+    height: spec.height,
+    layout: spec.layout,
+    columns: spec.columns,
+    rows: spec.rows,
+    rgba: out,
+  };
 }
 
 function nextPowerOfTwo(n: number): number {
@@ -292,9 +357,9 @@ export function encodeGif(
     return bestIdx;
   };
 
+  const indexed = new Uint8Array(pixelCount);
   for (let f = 0; f < frames.length; f++) {
     const frame = frames[f]!;
-    const indexed = new Array<number>(pixelCount);
     for (let p = 0; p < pixelCount; p++) {
       const o = p * 4;
       if (frame[o + 3]! < 128) {
@@ -311,7 +376,7 @@ export function encodeGif(
         indexed[p] = findNearestIndex(packed);
       }
     }
-    writer.addFrame(0, 0, width, height, indexed, {
+    writer.addFrame(0, 0, width, height, indexed as unknown as number[], {
       transparent: 0,
       disposal: 2,
       delay: delaysCs[f]!,
@@ -329,13 +394,16 @@ export function formatFrameFileName(index: number, frameCount: number): string {
 
 export function buildMetadata(recipe: Recipe): Metadata {
   const { width, height } = getRecipeDimensions(recipe);
+  const sheetLayout = resolveSpritesheetLayout(recipe.frames, width, height);
   const frames: FrameRect[] = [];
   for (let i = 0; i < recipe.frames; i++) {
+    const col = i % sheetLayout.columns;
+    const row = Math.floor(i / sheetLayout.columns);
     frames.push({
       index: i,
       file: `frames/${formatFrameFileName(i, recipe.frames)}`,
-      x: i * width,
-      y: 0,
+      x: col * width,
+      y: row * height,
       width,
       height,
     });
@@ -355,9 +423,12 @@ export function buildMetadata(recipe: Recipe): Metadata {
     ...(nodePalettes ? { nodePalettes } : {}),
     spritesheet: {
       file: "spritesheet.png",
-      width: width * recipe.frames,
-      height,
-      layout: "horizontal",
+      width: sheetLayout.width,
+      height: sheetLayout.height,
+      layout: sheetLayout.layout,
+      ...(sheetLayout.layout === "grid"
+        ? { columns: sheetLayout.columns, rows: sheetLayout.rows }
+        : {}),
     },
     preview: {
       file: "preview.gif",

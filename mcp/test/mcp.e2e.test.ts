@@ -483,6 +483,33 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
       true,
     );
 
+    // 3h. P5.5 expanded long-animation recipe via MCP validate + render
+    fs.copyFileSync(
+      path.join(REPO_ROOT, "examples", "long_cycle_128.json"),
+      path.join(workDir, "long_cycle_128.json"),
+    );
+    const longValRes = await client.callTool({
+      name: "pixelfx_validate",
+      arguments: { recipePath: "long_cycle_128.json" },
+    });
+    assert.equal(Boolean(longValRes.isError), false, JSON.stringify(longValRes.content));
+    const longRenderRes = await client.callTool({
+      name: "pixelfx_render",
+      arguments: {
+        recipePath: "long_cycle_128.json",
+        outDir: "long_mcp",
+        backend: "auto",
+      },
+    });
+    assert.equal(Boolean(longRenderRes.isError), false, JSON.stringify(longRenderRes.content));
+    const longMeta = JSON.parse(
+      fs.readFileSync(path.join(outDir, "long_mcp/metadata.json"), "utf8"),
+    ) as { frameCount: number; spritesheet: { layout: string }; frames: Array<{ file: string }> };
+    assert.equal(longMeta.frameCount, 128);
+    assert.equal(longMeta.spritesheet.layout, "grid");
+    assert.equal(longMeta.frames[0]!.file, "frames/000.png");
+    assert.equal(longMeta.frames[127]!.file, "frames/127.png");
+
     // 4. Copy preset & render inside outRoot
     const copyRes = await client.callTool({
       name: "pixelfx_copy_preset",

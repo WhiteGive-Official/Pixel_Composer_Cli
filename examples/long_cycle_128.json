@@ -1,0 +1,54 @@
+{
+  "effect": "graph",
+  "width": 128,
+  "height": 128,
+  "frames": 128,
+  "fps": 24,
+  "seed": 552,
+  "palette": [
+    "#12081F",
+    "#2A0F3B",
+    "#5A1647",
+    "#94213B",
+    "#CC422A",
+    "#F27829",
+    "#FFB833",
+    "#FFF1A8"
+  ],
+  "nodes": [
+    {
+      "id": "field",
+      "type": "fractalNoise",
+      "inputs": {},
+      "params": {
+        "scale": 18,
+        "octaves": 3,
+        "persistence": 0.55,
+        "flowX": 0,
+        "flowY": 0,
+        "loop": false,
+        "contrast": 1.25
+      }
+    },
+    {
+      "id": "mapped",
+      "type": "paletteMap",
+      "inputs": { "image": "field" },
+      "params": { "metric": "rgb" }
+    },
+    {
+      "id": "cycle",
+      "type": "paletteCycle",
+      "inputs": { "image": "mapped" },
+      "params": {
+        "direction": "forward",
+        "cycles": 2,
+        "offset": 0,
+        "rangeStart": 0,
+        "rangeEnd": -1,
+        "exactMatch": true
+      }
+    }
+  ],
+  "output": "cycle"
+}
