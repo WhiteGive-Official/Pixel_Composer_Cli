@@ -129,6 +129,14 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 | [`presets/explosion.json`](presets/explosion.json) | `graph` | One-shot | Turbulent fireball with falling gravity debris |
 | [`presets/slash.json`](presets/slash.json) | `graph` | One-shot | Sweeping tapered crescent blade slash |
 | [`presets/portal.json`](presets/portal.json) | `graph` | Loop | Hollow violet portal with rotating vortex & motes |
+| [`presets/cloudscape.json`](presets/cloudscape.json) | `graph` | Loop | Full-frame landscape `128×64` layered cloud sea (`posterize`, `levels`, `gradient`) |
+| [`presets/nebula.json`](presets/nebula.json) | `graph` | Loop | Full-frame portrait `64×128` deep-space nebula (`cellular`, `sparkle`, `levels`) |
+| [`presets/water_ripples.json`](presets/water_ripples.json) | `graph` | Loop | Full-frame top-down `96×96` water surface with 5 staggered `ripples` in 7 nodes |
+| [`presets/aurora.json`](presets/aurora.json) | `graph` | Loop | Full-frame landscape `128×64` aurora curtains (`displace` `clamp`, `sparkle`) |
+| [`presets/rain.json`](presets/rain.json) | `graph` | Loop | Full-frame landscape `96×64` angled rain streaks with top-down ground splashes |
+| [`presets/shield.json`](presets/shield.json) | `graph` | Loop | Transparent foreground energy shield dome (`cellular` mesh, pulsing rim, glints) |
+| [`presets/heal_motes.json`](presets/heal_motes.json) | `graph` | Loop | Transparent side-view upward-drifting healing motes with glow & twinkles |
+| [`presets/hit_spark.json`](presets/hit_spark.json) | `graph` | One-shot | Transparent impact flash with cross rays, 8-point `sparkle`, ring, and burst |
 | [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | One-shot | P0 blue-purple magic shockwave |
 | [`examples/orb.json`](examples/orb.json) | `graph` | Loop | P1 cyan-green pulsing orb with branch reuse |
 | [`examples/comet.json`](examples/comet.json) | `graph` | One-shot | P1 warm-gold diagonal comet |
@@ -137,11 +145,13 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 | [`examples/landscape_horizon.json`](examples/landscape_horizon.json) | `graph` | Loop | P4.2 landscape `128×64` full-frame `displace` (`boundary: "wrap"`) with round sun & halo |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | Loop | P3 original 24×24 PNG prop (`examples/assets/crystal_sword.png`) with rear blue aura & foreground particles |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | spec | — | Azure & emerald fire variant definitions |
+| [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | spec | — | Clear sky vs sunset palette-only swap for `cloudscape` |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | manifest | — | Batch manifest rendering two fire variants + sword glow |
+| [`examples/p43_batch_manifest.json`](examples/p43_batch_manifest.json) | manifest | — | P4.3 batch manifest rendering scenes, ripples, and foreground VFX |
 
-## Built-in Node Library (15 Nodes)
+## Built-in Node Library (21 Nodes)
 
-`circle`, `ring`, `noise`, `fractalNoise`, `particles`, `stroke`, `png`, `outline`, `glow`, `blend`, `colorize`, `mask`, `transform`, `displace`, `dissolve`.
+`circle`, `ring`, `noise`, `fractalNoise`, `particles`, `stroke`, `png`, `outline`, `glow`, `blend`, `colorize`, `mask`, `transform`, `displace`, `dissolve`, `posterize`, `levels`, `gradient`, `cellular`, `ripples`, `sparkle`.
 
 Run `node src/cli.ts describe <type>` for authoritative live ports, defaults, ranges, units, and animatability.
 

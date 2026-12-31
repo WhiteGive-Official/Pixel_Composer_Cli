@@ -1,0 +1,118 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 24,
+  "fps": 12,
+  "seed": 4307,
+  "palette": [
+    "#184735",
+    "#2EA866",
+    "#7CF29B",
+    "#F4FFF7"
+  ],
+  "nodes": [
+    {
+      "id": "motes",
+      "type": "particles",
+      "params": {
+        "mode": "stream",
+        "x": 0.5,
+        "y": 0.78,
+        "emitRadius": 0.16,
+        "count": 26,
+        "direction": -90,
+        "spread": 44,
+        "speedMin": 1.1,
+        "speedMax": 2.3,
+        "gravity": -0.05,
+        "drag": 0.02,
+        "lifeMin": 11,
+        "lifeMax": 17,
+        "sizeMin": 1.4,
+        "sizeMax": 2.8,
+        "brightness": 1
+      }
+    },
+    {
+      "id": "mote_glow",
+      "type": "glow",
+      "inputs": {
+        "image": "motes"
+      },
+      "params": {
+        "radius": 3,
+        "intensity": 1.05
+      }
+    },
+    {
+      "id": "base_orb",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.76,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 4, "value": 0.1, "easing": "easeInOut" },
+            { "frame": 16, "value": 0.14, "easing": "easeInOut" }
+          ]
+        },
+        "brightness": 0.96,
+        "softness": 0.5
+      }
+    },
+    {
+      "id": "twinkles",
+      "type": "sparkle",
+      "params": {
+        "count": 10,
+        "sizeMin": 1,
+        "sizeMax": 3,
+        "points": "four",
+        "margin": 0.16,
+        "duty": 0.55,
+        "twinkleSpeed": 1,
+        "loop": true,
+        "brightness": 0.95,
+        "softness": 0.35
+      }
+    },
+    {
+      "id": "orb_and_motes",
+      "type": "blend",
+      "inputs": {
+        "base": "base_orb",
+        "layer": "mote_glow"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.95
+      }
+    },
+    {
+      "id": "combined",
+      "type": "blend",
+      "inputs": {
+        "base": "orb_and_motes",
+        "layer": "twinkles"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "combined"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0.18
+      }
+    }
+  ],
+  "output": "out"
+}

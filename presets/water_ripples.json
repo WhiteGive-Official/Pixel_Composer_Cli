@@ -1,0 +1,117 @@
+{
+  "effect": "graph",
+  "size": 96,
+  "frames": 24,
+  "fps": 12,
+  "seed": 4603,
+  "palette": [
+    "#121B32",
+    "#203660",
+    "#2F638E",
+    "#4EB3BA"
+  ],
+  "nodes": [
+    {
+      "id": "deep_bg",
+      "type": "gradient",
+      "params": {
+        "mode": "radial",
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": 0.9,
+        "startValue": 0.24,
+        "endValue": 0.08,
+        "repeat": "clamp",
+        "alpha": 1
+      }
+    },
+    {
+      "id": "caustics",
+      "type": "cellular",
+      "params": {
+        "scale": 16,
+        "metric": "edge",
+        "jitter": 0.9,
+        "flowX": 0,
+        "flowY": 0,
+        "loop": true,
+        "period": 6,
+        "invert": true,
+        "contrast": 1.65,
+        "brightness": 0.58,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "caustic_toned",
+      "type": "levels",
+      "inputs": {
+        "image": "caustics"
+      },
+      "params": {
+        "blackPoint": 0.38,
+        "whitePoint": 0.95,
+        "gamma": 1.1,
+        "outBlack": 0,
+        "outWhite": 0.5
+      }
+    },
+    {
+      "id": "water_base",
+      "type": "blend",
+      "inputs": {
+        "base": "deep_bg",
+        "layer": "caustic_toned"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.85
+      }
+    },
+    {
+      "id": "bubble_rings",
+      "type": "ripples",
+      "params": {
+        "count": 5,
+        "cx": 0.5,
+        "cy": 0.5,
+        "spread": 0.34,
+        "minRadius": 0.02,
+        "maxRadius": 0.25,
+        "width": 0.04,
+        "taper": 0.48,
+        "stagger": 1,
+        "speed": 1,
+        "loop": true,
+        "centerDot": true,
+        "brightness": 1,
+        "softness": 0.22
+      }
+    },
+    {
+      "id": "combined",
+      "type": "blend",
+      "inputs": {
+        "base": "water_base",
+        "layer": "bubble_rings"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "combined"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0
+      }
+    }
+  ],
+  "output": "out"
+}

@@ -1,0 +1,248 @@
+{
+  "effect": "graph",
+  "width": 96,
+  "height": 64,
+  "frames": 24,
+  "fps": 12,
+  "seed": 4305,
+  "palette": [
+    "#182236",
+    "#365078",
+    "#7AA3C9",
+    "#E3F4FF"
+  ],
+  "nodes": [
+    {
+      "id": "sky_bg",
+      "type": "gradient",
+      "params": {
+        "mode": "linear",
+        "angle": 90,
+        "startValue": 0.06,
+        "endValue": 0.18,
+        "repeat": "clamp",
+        "alpha": 1
+      }
+    },
+    {
+      "id": "horizon_grad",
+      "type": "gradient",
+      "params": {
+        "mode": "linear",
+        "angle": 90,
+        "startValue": 0,
+        "endValue": 1,
+        "repeat": "clamp",
+        "alpha": 1
+      }
+    },
+    {
+      "id": "ground_mask",
+      "type": "levels",
+      "inputs": {
+        "image": "horizon_grad"
+      },
+      "params": {
+        "blackPoint": 0.65,
+        "whitePoint": 0.66,
+        "gamma": 1,
+        "outBlack": 0,
+        "outWhite": 1
+      }
+    },
+    {
+      "id": "ground_band",
+      "type": "levels",
+      "inputs": {
+        "image": "ground_mask"
+      },
+      "params": {
+        "blackPoint": 0,
+        "whitePoint": 1,
+        "gamma": 1,
+        "outBlack": 0,
+        "outWhite": 0.34
+      }
+    },
+    {
+      "id": "bg",
+      "type": "blend",
+      "inputs": {
+        "base": "sky_bg",
+        "layer": "ground_band"
+      },
+      "params": {
+        "mode": "normal",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "bg_full",
+      "type": "blend",
+      "inputs": {
+        "base": "sky_bg",
+        "layer": "bg"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "drops_far",
+      "type": "particles",
+      "params": {
+        "mode": "stream",
+        "x": 0.48,
+        "y": 0.3,
+        "emitRadius": 0.5,
+        "count": 100,
+        "direction": 108,
+        "spread": 3,
+        "speedMin": 5.0,
+        "speedMax": 7.0,
+        "gravity": 0.04,
+        "drag": 0,
+        "lifeMin": 7,
+        "lifeMax": 12,
+        "sizeMin": 0.8,
+        "sizeMax": 1.0,
+        "brightness": 0.65
+      }
+    },
+    {
+      "id": "far_streaks",
+      "type": "transform",
+      "inputs": {
+        "image": "drops_far"
+      },
+      "params": {
+        "offsetX": 0,
+        "offsetY": 0,
+        "angle": 18,
+        "scaleX": 0.55,
+        "scaleY": 3.2,
+        "boundary": "wrap"
+      }
+    },
+    {
+      "id": "drops_near",
+      "type": "particles",
+      "params": {
+        "mode": "stream",
+        "x": 0.54,
+        "y": 0.34,
+        "emitRadius": 0.5,
+        "count": 72,
+        "direction": 108,
+        "spread": 3,
+        "speedMin": 6.5,
+        "speedMax": 8.5,
+        "gravity": 0.06,
+        "drag": 0,
+        "lifeMin": 6,
+        "lifeMax": 10,
+        "sizeMin": 0.9,
+        "sizeMax": 1.1,
+        "brightness": 1
+      }
+    },
+    {
+      "id": "near_streaks",
+      "type": "transform",
+      "inputs": {
+        "image": "drops_near"
+      },
+      "params": {
+        "offsetX": 0,
+        "offsetY": 0,
+        "angle": 18,
+        "scaleX": 0.55,
+        "scaleY": 3.6,
+        "boundary": "wrap"
+      }
+    },
+    {
+      "id": "splashes_raw",
+      "type": "ripples",
+      "params": {
+        "count": 7,
+        "cx": 0.5,
+        "cy": 0.85,
+        "spread": 0.34,
+        "minRadius": 0.015,
+        "maxRadius": 0.11,
+        "width": 0.028,
+        "taper": 0.65,
+        "stagger": 1,
+        "speed": 2,
+        "loop": true,
+        "centerDot": true,
+        "brightness": 0.96,
+        "softness": 0.15
+      }
+    },
+    {
+      "id": "splashes_ground",
+      "type": "mask",
+      "inputs": {
+        "image": "splashes_raw",
+        "mask": "ground_mask"
+      },
+      "params": {
+        "invert": false,
+        "strength": 1,
+        "threshold": 0.5
+      }
+    },
+    {
+      "id": "rain_mix",
+      "type": "blend",
+      "inputs": {
+        "base": "far_streaks",
+        "layer": "near_streaks"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "rain_and_splash",
+      "type": "blend",
+      "inputs": {
+        "base": "rain_mix",
+        "layer": "splashes_ground"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "scene",
+      "type": "blend",
+      "inputs": {
+        "base": "bg_full",
+        "layer": "rain_and_splash"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "scene"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0
+      }
+    }
+  ],
+  "output": "out"
+}

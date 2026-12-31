@@ -1,0 +1,166 @@
+{
+  "effect": "graph",
+  "width": 128,
+  "height": 64,
+  "frames": 24,
+  "fps": 12,
+  "seed": 4304,
+  "palette": [
+    "#0B1024",
+    "#1C4B66",
+    "#3BD19F",
+    "#C8FFF2"
+  ],
+  "nodes": [
+    {
+      "id": "sky_grad",
+      "type": "gradient",
+      "params": {
+        "mode": "linear",
+        "angle": 90,
+        "startValue": 0.05,
+        "endValue": 0.22,
+        "repeat": "clamp",
+        "alpha": 1
+      }
+    },
+    {
+      "id": "curtain_mask",
+      "type": "gradient",
+      "params": {
+        "mode": "linear",
+        "angle": 90,
+        "startValue": 0.05,
+        "endValue": 1,
+        "repeat": "mirror",
+        "alpha": 1
+      }
+    },
+    {
+      "id": "waves",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 16,
+        "octaves": 3,
+        "persistence": 0.55,
+        "lacunarity": 2,
+        "flowX": 1,
+        "flowY": 0,
+        "loop": true,
+        "period": 8,
+        "contrast": 1.65,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "warp",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 18,
+        "octaves": 2,
+        "persistence": 0.5,
+        "lacunarity": 2,
+        "flowX": 0,
+        "flowY": 1,
+        "loop": true,
+        "period": 4,
+        "contrast": 1.4,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "aurora_band",
+      "type": "displace",
+      "inputs": {
+        "image": "waves",
+        "map": "warp"
+      },
+      "params": {
+        "strengthX": 4,
+        "strengthY": 8,
+        "boundary": "clamp"
+      }
+    },
+    {
+      "id": "aurora_shaped",
+      "type": "blend",
+      "inputs": {
+        "base": "aurora_band",
+        "layer": "curtain_mask"
+      },
+      "params": {
+        "mode": "multiply",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "aurora_toned",
+      "type": "levels",
+      "inputs": {
+        "image": "aurora_shaped"
+      },
+      "params": {
+        "blackPoint": 0.24,
+        "whitePoint": 0.78,
+        "gamma": 1.25,
+        "outBlack": 0,
+        "outWhite": 1
+      }
+    },
+    {
+      "id": "stars",
+      "type": "sparkle",
+      "params": {
+        "count": 14,
+        "sizeMin": 1,
+        "sizeMax": 2,
+        "points": "four",
+        "margin": 0.06,
+        "duty": 0.6,
+        "twinkleSpeed": 1,
+        "loop": true,
+        "brightness": 0.85,
+        "softness": 0.35
+      }
+    },
+    {
+      "id": "sky_and_aurora",
+      "type": "blend",
+      "inputs": {
+        "base": "sky_grad",
+        "layer": "aurora_toned"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.95
+      }
+    },
+    {
+      "id": "with_stars",
+      "type": "blend",
+      "inputs": {
+        "base": "sky_and_aurora",
+        "layer": "stars"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "with_stars"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0
+      }
+    }
+  ],
+  "output": "out"
+}

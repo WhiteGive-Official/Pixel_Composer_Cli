@@ -16,23 +16,29 @@ function runCli(args: readonly string[]) {
 
 const ALL_NODE_TYPES = [
   "blend",
+  "cellular",
   "circle",
   "colorize",
   "displace",
   "dissolve",
   "fractalNoise",
   "glow",
+  "gradient",
+  "levels",
   "mask",
   "noise",
   "outline",
   "particles",
   "png",
+  "posterize",
   "ring",
+  "ripples",
+  "sparkle",
   "stroke",
   "transform",
 ];
 
-test("list returns effects, all 15 registered nodes, and 6 presets as single JSON", () => {
+test("list returns effects, all 21 registered nodes, and 14 presets as single JSON", () => {
   const res = runCli(["list"]);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stderr, "");
@@ -50,7 +56,22 @@ test("list returns effects, all 15 registered nodes, and 6 presets as single JSO
   );
   assert.deepEqual(
     payload.presets.map((p) => p.name).sort(),
-    ["explosion", "fire", "lightning", "portal", "slash", "smoke"],
+    [
+      "aurora",
+      "cloudscape",
+      "explosion",
+      "fire",
+      "heal_motes",
+      "hit_spark",
+      "lightning",
+      "nebula",
+      "portal",
+      "rain",
+      "shield",
+      "slash",
+      "smoke",
+      "water_ripples",
+    ],
   );
   for (const preset of payload.presets) {
     assert.equal(typeof preset.path, "string");

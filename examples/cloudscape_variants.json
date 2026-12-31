@@ -1,0 +1,26 @@
+{
+  "variants": [
+    {
+      "name": "cloudscape_clear",
+      "overrides": {
+        "palette": [
+          "#2E6AB0",
+          "#6AAAE0",
+          "#BDE0F8",
+          "#FCFEFF"
+        ]
+      }
+    },
+    {
+      "name": "cloudscape_sunset",
+      "overrides": {
+        "palette": [
+          "#4A3163",
+          "#B85D78",
+          "#F2A87E",
+          "#FFF3CF"
+        ]
+      }
+    }
+  ]
+}

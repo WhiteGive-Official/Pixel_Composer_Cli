@@ -1,0 +1,42 @@
+{
+  "tasks": [
+    {
+      "id": "cloudscape-sunset",
+      "recipe": "../presets/cloudscape.json",
+      "outDir": "../output/p4/batch_p43/cloudscape_sunset",
+      "overrides": {
+        "palette": [
+          "#4A3163",
+          "#B85D78",
+          "#F2A87E",
+          "#FFF3CF"
+        ]
+      },
+      "overwrite": true
+    },
+    {
+      "id": "water-ripples",
+      "recipe": "../presets/water_ripples.json",
+      "outDir": "../output/p4/batch_p43/water_ripples",
+      "overwrite": true
+    },
+    {
+      "id": "nebula-portrait",
+      "recipe": "../presets/nebula.json",
+      "outDir": "../output/p4/batch_p43/nebula",
+      "overwrite": true
+    },
+    {
+      "id": "heal-motes",
+      "recipe": "../presets/heal_motes.json",
+      "outDir": "../output/p4/batch_p43/heal_motes",
+      "overwrite": true
+    },
+    {
+      "id": "hit-spark",
+      "recipe": "../presets/hit_spark.json",
+      "outDir": "../output/p4/batch_p43/hit_spark",
+      "overwrite": true
+    }
+  ]
+}

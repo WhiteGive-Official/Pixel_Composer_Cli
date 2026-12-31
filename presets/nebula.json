@@ -1,0 +1,143 @@
+{
+  "effect": "graph",
+  "width": 64,
+  "height": 128,
+  "frames": 24,
+  "fps": 12,
+  "seed": 4302,
+  "palette": [
+    "#12081F",
+    "#371D52",
+    "#2F588C",
+    "#64C2DE"
+  ],
+  "nodes": [
+    {
+      "id": "bg_grad",
+      "type": "gradient",
+      "params": {
+        "mode": "radial",
+        "cx": 0.5,
+        "cy": 0.48,
+        "radius": 1.15,
+        "startValue": 0.42,
+        "endValue": 0.03,
+        "repeat": "clamp",
+        "alpha": 1
+      }
+    },
+    {
+      "id": "nebula_base",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 16,
+        "octaves": 4,
+        "persistence": 0.56,
+        "lacunarity": 2,
+        "flowX": 0,
+        "flowY": 1,
+        "loop": true,
+        "period": 8,
+        "contrast": 1.65,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "nebula_cells",
+      "type": "cellular",
+      "params": {
+        "scale": 20,
+        "metric": "f1",
+        "jitter": 0.88,
+        "flowX": 1,
+        "flowY": 0,
+        "loop": true,
+        "period": 6,
+        "invert": true,
+        "contrast": 1.35,
+        "brightness": 0.85,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "nebula_mix",
+      "type": "blend",
+      "inputs": {
+        "base": "nebula_base",
+        "layer": "nebula_cells"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.55
+      }
+    },
+    {
+      "id": "nebula_toned",
+      "type": "levels",
+      "inputs": {
+        "image": "nebula_mix"
+      },
+      "params": {
+        "blackPoint": 0.44,
+        "whitePoint": 0.9,
+        "gamma": 1.05,
+        "outBlack": 0,
+        "outWhite": 1
+      }
+    },
+    {
+      "id": "nebula_over_bg",
+      "type": "blend",
+      "inputs": {
+        "base": "bg_grad",
+        "layer": "nebula_toned"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.95
+      }
+    },
+    {
+      "id": "nebula_col",
+      "type": "colorize",
+      "inputs": {
+        "image": "nebula_over_bg"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0
+      }
+    },
+    {
+      "id": "stars",
+      "type": "sparkle",
+      "params": {
+        "count": 20,
+        "sizeMin": 1,
+        "sizeMax": 3,
+        "points": "four",
+        "margin": 0.05,
+        "duty": 0.65,
+        "twinkleSpeed": 1,
+        "loop": true,
+        "brightness": 1,
+        "softness": 0.3
+      }
+    },
+    {
+      "id": "out",
+      "type": "blend",
+      "inputs": {
+        "base": "nebula_col",
+        "layer": "stars"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.95
+      }
+    }
+  ],
+  "output": "out"
+}

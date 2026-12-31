@@ -49,7 +49,10 @@ test("preset search supports Chinese and English keywords and loop filter", () =
   assert.deepEqual(fireZh.map((p) => p.name), ["fire"]);
 
   const loopOnly = searchPresets({ loop: true });
-  assert.deepEqual(loopOnly.map((p) => p.name).sort(), ["fire", "portal"]);
+  assert.deepEqual(
+    loopOnly.map((p) => p.name).sort(),
+    ["aurora", "cloudscape", "fire", "heal_motes", "nebula", "portal", "rain", "shield", "water_ripples"],
+  );
 
   const slashEn = searchPresets({ query: "sword" });
   assert.deepEqual(slashEn.map((p) => p.name), ["slash"]);

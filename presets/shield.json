@@ -1,0 +1,155 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 24,
+  "fps": 12,
+  "seed": 4306,
+  "palette": [
+    "#18335E",
+    "#2E7CC9",
+    "#6FE6FF",
+    "#F2FFFF"
+  ],
+  "nodes": [
+    {
+      "id": "dome_mask",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": 0.34,
+        "brightness": 1,
+        "softness": 0.1
+      }
+    },
+    {
+      "id": "hex_grid",
+      "type": "cellular",
+      "params": {
+        "scale": 10,
+        "metric": "edge",
+        "jitter": 0.55,
+        "loop": true,
+        "period": 6,
+        "invert": true,
+        "contrast": 1.85,
+        "brightness": 0.58,
+        "threshold": 0.22
+      }
+    },
+    {
+      "id": "dome_mesh",
+      "type": "mask",
+      "inputs": {
+        "image": "hex_grid",
+        "mask": "dome_mask"
+      },
+      "params": {
+        "invert": false,
+        "strength": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "rim",
+      "type": "ring",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 3, "value": 0.32, "easing": "easeInOut" },
+            { "frame": 15, "value": 0.35, "easing": "easeInOut" }
+          ]
+        },
+        "width": 0.055,
+        "brightness": 1,
+        "softness": 0.3
+      }
+    },
+    {
+      "id": "rim_glow",
+      "type": "glow",
+      "inputs": {
+        "image": "rim"
+      },
+      "params": {
+        "radius": 3,
+        "intensity": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 3, "value": 0.65, "easing": "easeInOut" },
+            { "frame": 15, "value": 1.0, "easing": "easeInOut" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "glints",
+      "type": "sparkle",
+      "params": {
+        "count": 8,
+        "sizeMin": 2,
+        "sizeMax": 4,
+        "points": "four",
+        "margin": 0.2,
+        "duty": 0.5,
+        "twinkleSpeed": 1,
+        "loop": true,
+        "brightness": 0.95,
+        "softness": 0.3
+      }
+    },
+    {
+      "id": "glints_masked",
+      "type": "mask",
+      "inputs": {
+        "image": "glints",
+        "mask": "dome_mask"
+      },
+      "params": {
+        "invert": false,
+        "strength": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "mesh_and_rim",
+      "type": "blend",
+      "inputs": {
+        "base": "dome_mesh",
+        "layer": "rim_glow"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.95
+      }
+    },
+    {
+      "id": "with_glints",
+      "type": "blend",
+      "inputs": {
+        "base": "mesh_and_rim",
+        "layer": "glints_masked"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.95
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "with_glints"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0.2
+      }
+    }
+  ],
+  "output": "out"
+}

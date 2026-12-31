@@ -129,6 +129,14 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`presets/explosion.json`](presets/explosion.json) | `graph` | 一次性 | 实心湍流火球爆裂，带重力下坠碎屑 |
 | [`presets/slash.json`](presets/slash.json) | `graph` | 一次性 | 收尖弯月形刀光挥斩 |
 | [`presets/portal.json`](presets/portal.json) | `graph` | 循环 | 中空紫色传送门，含旋转漩涡与光点 |
+| [`presets/cloudscape.json`](presets/cloudscape.json) | `graph` | 循环 | 横幅 `128×64` 满幅分层云海（原生 `posterize`、`levels`、`gradient`） |
+| [`presets/nebula.json`](presets/nebula.json) | `graph` | 循环 | 竖幅 `64×128` 满幅深空星云（`cellular`、`sparkle`、`levels`） |
+| [`presets/water_ripples.json`](presets/water_ripples.json) | `graph` | 循环 | `96×96` 俯视满幅水面，仅 7 个节点呈现 5 处错峰冒泡 `ripples` |
+| [`presets/aurora.json`](presets/aurora.json) | `graph` | 循环 | 横幅 `128×64` 满幅极光幕布（`displace` `clamp`、`sparkle`） |
+| [`presets/rain.json`](presets/rain.json) | `graph` | 循环 | 横幅 `96×64` 满幅斜向雨幕与地面水花涟漪 |
+| [`presets/shield.json`](presets/shield.json) | `graph` | 循环 | 透明前景能量护盾（`cellular` 网格、脉动边缘与高光） |
+| [`presets/heal_motes.json`](presets/heal_motes.json) | `graph` | 循环 | 透明侧视上浮治疗光点，含光晕与星芒闪烁 |
+| [`presets/hit_spark.json`](presets/hit_spark.json) | `graph` | 一次性 | 透明受击命中火花（十字斩光、八芒 `sparkle`、光环与爆裂碎屑） |
 | [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | 一次性 | P0 蓝紫色魔法冲击波 |
 | [`examples/orb.json`](examples/orb.json) | `graph` | 循环 | P1 青绿色脉动能量球（体现分支复用） |
 | [`examples/comet.json`](examples/comet.json) | `graph` | 一次性 | P1 暖金色斜向拖尾彗星 |
@@ -137,11 +145,13 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`examples/landscape_horizon.json`](examples/landscape_horizon.json) | `graph` | 循环 | P4.2 横幅 `128×64` 满幅 `displace`（`boundary: "wrap"`）与正圆日环 |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | 循环 | P3 原创 24×24 透明道具 PNG（`examples/assets/crystal_sword.png`），叠加背后蓝光与前景粒子 |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | 变体清单 | — | 苍蓝与翠绿火焰变体定义 |
+| [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | 变体清单 | — | `cloudscape` 晴空与晚霞纯换色变体（形状与节奏完全一致） |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | 批量清单 | — | 批量渲染两份火焰变体与水晶剑光晕示例 |
+| [`examples/p43_batch_manifest.json`](examples/p43_batch_manifest.json) | 批量清单 | — | P4.3 批量渲染云海晚霞、水面涟漪、竖幅星云、治疗光点与命中火花 |
 
-## 内置节点库（共 15 种）
+## 内置节点库（共 21 种）
 
-`circle`、`ring`、`noise`、`fractalNoise`、`particles`、`stroke`、`png`、`outline`、`glow`、`blend`、`colorize`、`mask`、`transform`、`displace`、`dissolve`。
+`circle`、`ring`、`noise`、`fractalNoise`、`particles`、`stroke`、`png`、`outline`、`glow`、`blend`、`colorize`、`mask`、`transform`、`displace`、`dissolve`、`posterize`、`levels`、`gradient`、`cellular`、`ripples`、`sparkle`。
 
 执行 `node src/cli.ts describe <type>` 可查询权威的实时端口、默认值、参数范围、单位及可动画标志。
 

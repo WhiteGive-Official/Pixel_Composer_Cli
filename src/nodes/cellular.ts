@@ -1,0 +1,255 @@
+import {
+  clamp01,
+  createEmptyImage,
+  getContextDims,
+  hashString,
+  unitToByte,
+} from "./types.ts";
+import type { NodeSpec } from "./types.ts";
+
+const TAU = Math.PI * 2;
+
+function wrapMod(value: number, mod: number): number {
+  const r = value % mod;
+  return r < 0 ? r + mod : r;
+}
+
+function hash2D(ix: number, iy: number, seed: number): number {
+  let h = seed >>> 0;
+  h ^= Math.imul(ix | 0, 374_761_393);
+  h = Math.imul(h ^ (h >>> 13), 1_274_126_177);
+  h ^= Math.imul(iy | 0, 668_265_263);
+  h = Math.imul(h ^ (h >>> 16), 2_246_822_519);
+  return ((h ^ (h >>> 13)) >>> 0) / 4_294_967_296;
+}
+
+export const cellularNode: NodeSpec = {
+  type: "cellular",
+  summary:
+    "Deterministic Worley/Voronoi cellular noise (F1, F2, or cell edge F2-F1) with optional seamless loop animation.",
+  inputs: [],
+  params: [
+    {
+      name: "scale",
+      type: "number",
+      default: 16,
+      min: 4,
+      max: 64,
+      unit: "px",
+      animatable: false,
+      description: "Cellular grid spacing in pixels.",
+    },
+    {
+      name: "metric",
+      type: "enum",
+      default: "f1",
+      values: ["f1", "f2", "edge"],
+      unit: "none",
+      animatable: false,
+      description: "f1=nearest center distance, f2=second nearest, edge=cell borders (f2-f1).",
+    },
+    {
+      name: "jitter",
+      type: "number",
+      default: 0.85,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: false,
+      description: "Random offset strength of each cell feature point (0=regular grid).",
+    },
+    {
+      name: "offsetX",
+      type: "number",
+      default: 0,
+      min: -1000,
+      max: 1000,
+      unit: "px",
+      animatable: true,
+      description: "Horizontal offset in pixels.",
+    },
+    {
+      name: "offsetY",
+      type: "number",
+      default: 0,
+      min: -1000,
+      max: 1000,
+      unit: "px",
+      animatable: true,
+      description: "Vertical offset in pixels.",
+    },
+    {
+      name: "flowX",
+      type: "number",
+      default: 0,
+      min: -8,
+      max: 8,
+      unit: "flow",
+      animatable: false,
+      description: "Horizontal drift (cycles per loop when loop=true, else px/frame).",
+    },
+    {
+      name: "flowY",
+      type: "number",
+      default: 0,
+      min: -8,
+      max: 8,
+      unit: "flow",
+      animatable: false,
+      description: "Vertical drift (cycles per loop when loop=true, else px/frame).",
+    },
+    {
+      name: "loop",
+      type: "boolean",
+      default: false,
+      unit: "none",
+      animatable: false,
+      description: "Orbit feature points and wrap drift periodically across frameCount.",
+    },
+    {
+      name: "period",
+      type: "integer",
+      default: 6,
+      min: 2,
+      max: 32,
+      unit: "cells",
+      animatable: false,
+      description: "Lattice repeat period in cells when loop=true.",
+    },
+    {
+      name: "invert",
+      type: "boolean",
+      default: false,
+      unit: "none",
+      animatable: false,
+      description: "Invert cell brightness (useful for glowing bubbles or bright ridges).",
+    },
+    {
+      name: "contrast",
+      type: "number",
+      default: 1,
+      min: 0.2,
+      max: 4,
+      unit: "factor",
+      animatable: true,
+      description: "Contrast multiplier centered around 0.5.",
+    },
+    {
+      name: "brightness",
+      type: "number",
+      default: 1,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description: "Output amplitude multiplier.",
+    },
+    {
+      name: "threshold",
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 0.95,
+      unit: "factor",
+      animatable: true,
+      description: "Values below this threshold become fully transparent.",
+    },
+  ],
+  run(_inputs, params, ctx) {
+    const { width, height } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
+    const scale = params.scale as number;
+    const metric = params.metric as string;
+    const jitter = params.jitter as number;
+    const offsetX = params.offsetX as number;
+    const offsetY = params.offsetY as number;
+    const flowX = params.flowX as number;
+    const flowY = params.flowY as number;
+    const loop = params.loop as boolean;
+    const period = params.period as number;
+    const invert = params.invert as boolean;
+    const contrast = params.contrast as number;
+    const brightness = params.brightness as number;
+    const threshold = params.threshold as number;
+
+    const baseSeed = (ctx.seed ^ hashString(ctx.nodeId)) >>> 0;
+    const seedB = (baseSeed ^ 0x9e3779b1) >>> 0;
+    const seedC = (baseSeed ^ 0x85ebca6b) >>> 0;
+    const phase = ctx.frameIndex / Math.max(1, ctx.frameCount);
+    const loopAngle = phase * TAU;
+
+    const shiftCellsX = loop
+      ? Math.round(flowX) * period * phase
+      : (flowX * ctx.frameIndex) / scale;
+    const shiftCellsY = loop
+      ? Math.round(flowY) * period * phase
+      : (flowY * ctx.frameIndex) / scale;
+
+    for (let y = 0; y < height; y++) {
+      const sy = (y + offsetY) / scale + shiftCellsY;
+      const iy = Math.floor(sy);
+      for (let x = 0; x < width; x++) {
+        const sx = (x + offsetX) / scale + shiftCellsX;
+        const ix = Math.floor(sx);
+
+        let f1 = Number.POSITIVE_INFINITY;
+        let f2 = Number.POSITIVE_INFINITY;
+
+        for (let oy = -1; oy <= 1; oy++) {
+          const cy = iy + oy;
+          const wy = loop ? wrapMod(cy, period) : cy;
+          for (let ox = -1; ox <= 1; ox++) {
+            const cx = ix + ox;
+            const wx = loop ? wrapMod(cx, period) : cx;
+
+            const rx = hash2D(wx, wy, baseSeed);
+            const ry = hash2D(wx, wy, seedB);
+            let px: number;
+            let py: number;
+            if (loop) {
+              const angOffset = hash2D(wx, wy, seedC) * TAU;
+              const orbitR = 0.5 * jitter;
+              px = cx + 0.5 + Math.cos(loopAngle + angOffset) * orbitR * (0.5 + 0.5 * rx);
+              py = cy + 0.5 + Math.sin(loopAngle + angOffset) * orbitR * (0.5 + 0.5 * ry);
+            } else {
+              px = cx + 0.5 + (rx - 0.5) * jitter;
+              py = cy + 0.5 + (ry - 0.5) * jitter;
+            }
+
+            const d = Math.hypot(sx - px, sy - py);
+            if (d < f1) {
+              f2 = f1;
+              f1 = d;
+            } else if (d < f2) {
+              f2 = d;
+            }
+          }
+        }
+
+        let val: number;
+        if (metric === "f2") {
+          val = clamp01(f2 / 1.45);
+        } else if (metric === "edge") {
+          val = clamp01((f2 - f1) * 1.4);
+        } else {
+          val = clamp01(f1);
+        }
+        if (invert) val = 1 - val;
+
+        const shaped = clamp01((val - 0.5) * contrast + 0.5);
+        if (shaped < threshold) continue;
+        const normalized =
+          threshold > 0
+            ? clamp01((shaped - threshold) / (1 - threshold))
+            : shaped;
+        const lum = unitToByte(normalized * brightness);
+        const o = (y * width + x) * 4;
+        out[o] = lum;
+        out[o + 1] = lum;
+        out[o + 2] = lum;
+        out[o + 3] = 255;
+      }
+    }
+    return out;
+  },
+};

@@ -1,0 +1,194 @@
+{
+  "effect": "graph",
+  "width": 128,
+  "height": 64,
+  "frames": 24,
+  "fps": 12,
+  "seed": 4301,
+  "palette": [
+    "#2E6AB0",
+    "#6AAAE0",
+    "#BDE0F8",
+    "#FCFEFF"
+  ],
+  "nodes": [
+    {
+      "id": "sky_grad",
+      "type": "gradient",
+      "params": {
+        "mode": "linear",
+        "angle": 90,
+        "startValue": 0.08,
+        "endValue": 0.22,
+        "repeat": "clamp",
+        "alpha": 1
+      }
+    },
+    {
+      "id": "cloud_noise",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 16,
+        "octaves": 3,
+        "persistence": 0.56,
+        "lacunarity": 2,
+        "flowX": 1,
+        "flowY": 0,
+        "loop": true,
+        "period": 8,
+        "contrast": 1.6,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "cloud_warp",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 16,
+        "octaves": 2,
+        "persistence": 0.5,
+        "lacunarity": 2,
+        "flowX": 0,
+        "flowY": 1,
+        "loop": true,
+        "period": 8,
+        "contrast": 1.15,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "cloud_displaced",
+      "type": "displace",
+      "inputs": {
+        "image": "cloud_noise",
+        "map": "cloud_warp"
+      },
+      "params": {
+        "strengthX": 4,
+        "strengthY": 2,
+        "boundary": "clamp"
+      }
+    },
+    {
+      "id": "cloud_body",
+      "type": "levels",
+      "inputs": {
+        "image": "cloud_displaced"
+      },
+      "params": {
+        "blackPoint": 0.45,
+        "whitePoint": 0.88,
+        "gamma": 0.92,
+        "outBlack": 0,
+        "outWhite": 1
+      }
+    },
+    {
+      "id": "cloud_bands",
+      "type": "posterize",
+      "inputs": {
+        "image": "cloud_body"
+      },
+      "params": {
+        "levels": 4,
+        "gamma": 1.0,
+        "dither": false
+      }
+    },
+    {
+      "id": "cloud_underside",
+      "type": "transform",
+      "inputs": {
+        "image": "cloud_bands"
+      },
+      "params": {
+        "offsetX": 0,
+        "offsetY": 0.05,
+        "angle": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "boundary": "clamp"
+      }
+    },
+    {
+      "id": "underside_dim",
+      "type": "levels",
+      "inputs": {
+        "image": "cloud_underside"
+      },
+      "params": {
+        "blackPoint": 0.1,
+        "whitePoint": 1,
+        "gamma": 1,
+        "outBlack": 0,
+        "outWhite": 0.42
+      }
+    },
+    {
+      "id": "cloud_lit_shift",
+      "type": "transform",
+      "inputs": {
+        "image": "cloud_bands"
+      },
+      "params": {
+        "offsetX": 0,
+        "offsetY": -0.04,
+        "angle": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "boundary": "clamp"
+      }
+    },
+    {
+      "id": "cloud_mass",
+      "type": "blend",
+      "inputs": {
+        "base": "underside_dim",
+        "layer": "cloud_bands"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.92
+      }
+    },
+    {
+      "id": "layered",
+      "type": "blend",
+      "inputs": {
+        "base": "cloud_mass",
+        "layer": "cloud_lit_shift"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.35
+      }
+    },
+    {
+      "id": "with_sky",
+      "type": "blend",
+      "inputs": {
+        "base": "sky_grad",
+        "layer": "layered"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.92
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "with_sky"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0
+      }
+    }
+  ],
+  "output": "out"
+}

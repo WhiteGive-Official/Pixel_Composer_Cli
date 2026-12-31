@@ -1,3 +1,4 @@
+import { cellularNode } from "./cellular.ts";
 import {
   blendNode,
   colorizeNode,
@@ -5,10 +6,15 @@ import {
   maskNode,
   outlineNode,
 } from "./effects.ts";
+import { gradientNode } from "./gradient.ts";
 import { pngNode } from "./image.ts";
+import { levelsNode } from "./levels.ts";
 import { particlesNode } from "./particles.ts";
+import { posterizeNode } from "./posterize.ts";
 import { dissolveNode, fractalNoiseNode, strokeNode } from "./procedural.ts";
+import { ripplesNode } from "./ripples.ts";
 import { circleNode, noiseNode, ringNode } from "./shapes.ts";
+import { sparkleNode } from "./sparkle.ts";
 import { displaceNode, transformNode } from "./transform.ts";
 import type { NodeSpec } from "./types.ts";
 
@@ -39,6 +45,12 @@ const ALL_NODES: readonly NodeSpec[] = Object.freeze([
   dissolveNode,
   strokeNode,
   pngNode,
+  posterizeNode,
+  levelsNode,
+  gradientNode,
+  cellularNode,
+  ripplesNode,
+  sparkleNode,
 ]);
 
 export const NODE_REGISTRY: ReadonlyMap<string, NodeSpec> = new Map(

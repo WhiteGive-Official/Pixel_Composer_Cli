@@ -1,0 +1,228 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 10,
+  "fps": 16,
+  "seed": 4308,
+  "palette": [
+    "#7A241E",
+    "#E86327",
+    "#FFD447",
+    "#FFFCE8"
+  ],
+  "nodes": [
+    {
+      "id": "impact_ring",
+      "type": "ring",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.06, "easing": "easeOut" },
+            { "frame": 9, "value": 0.34 }
+          ]
+        },
+        "width": {
+          "keyframes": [
+            { "frame": 0, "value": 0.09, "easing": "easeOut" },
+            { "frame": 9, "value": 0.02 }
+          ]
+        },
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 1, "easing": "easeIn" },
+            { "frame": 9, "value": 0.15 }
+          ]
+        },
+        "softness": 0.3
+      }
+    },
+    {
+      "id": "ray_a",
+      "type": "stroke",
+      "params": {
+        "x1": 0.22,
+        "y1": 0.22,
+        "x2": 0.78,
+        "y2": 0.78,
+        "curve": 0,
+        "width": 0.06,
+        "taperStart": 1,
+        "taperEnd": 1,
+        "trimStart": {
+          "keyframes": [
+            { "frame": 0, "value": 0.25, "easing": "easeOut" },
+            { "frame": 9, "value": 0.48 }
+          ]
+        },
+        "trimEnd": {
+          "keyframes": [
+            { "frame": 0, "value": 0.75, "easing": "easeOut" },
+            { "frame": 9, "value": 0.52 }
+          ]
+        },
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 1, "easing": "easeIn" },
+            { "frame": 8, "value": 0.15, "easing": "linear" },
+            { "frame": 9, "value": 0 }
+          ]
+        },
+        "softness": 0.25
+      }
+    },
+    {
+      "id": "ray_b",
+      "type": "stroke",
+      "params": {
+        "x1": 0.78,
+        "y1": 0.22,
+        "x2": 0.22,
+        "y2": 0.78,
+        "curve": 0,
+        "width": 0.06,
+        "taperStart": 1,
+        "taperEnd": 1,
+        "trimStart": {
+          "keyframes": [
+            { "frame": 0, "value": 0.25, "easing": "easeOut" },
+            { "frame": 9, "value": 0.48 }
+          ]
+        },
+        "trimEnd": {
+          "keyframes": [
+            { "frame": 0, "value": 0.75, "easing": "easeOut" },
+            { "frame": 9, "value": 0.52 }
+          ]
+        },
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 1, "easing": "easeIn" },
+            { "frame": 8, "value": 0.15, "easing": "linear" },
+            { "frame": 9, "value": 0 }
+          ]
+        },
+        "softness": 0.25
+      }
+    },
+    {
+      "id": "sparks",
+      "type": "particles",
+      "params": {
+        "mode": "burst",
+        "x": 0.5,
+        "y": 0.5,
+        "emitRadius": 0.03,
+        "count": 18,
+        "direction": -90,
+        "spread": 360,
+        "speedMin": 1.6,
+        "speedMax": 3.4,
+        "gravity": 0.1,
+        "drag": 0.08,
+        "lifeMin": 5,
+        "lifeMax": 9,
+        "sizeMin": 1,
+        "sizeMax": 2.2,
+        "startFrame": 0,
+        "spawnWindow": 1,
+        "brightness": 1
+      }
+    },
+    {
+      "id": "flash",
+      "type": "sparkle",
+      "params": {
+        "count": 3,
+        "sizeMin": 5,
+        "sizeMax": 9,
+        "points": "eight",
+        "margin": 0.38,
+        "duty": 0.8,
+        "twinkleSpeed": 1,
+        "loop": false,
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 1, "easing": "easeOut" },
+            { "frame": 6, "value": 0.35, "easing": "easeOut" },
+            { "frame": 9, "value": 0 }
+          ]
+        },
+        "softness": 0.35
+      }
+    },
+    {
+      "id": "cross",
+      "type": "blend",
+      "inputs": {
+        "base": "ray_a",
+        "layer": "ray_b"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "cross_flash",
+      "type": "blend",
+      "inputs": {
+        "base": "cross",
+        "layer": "flash"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "with_ring",
+      "type": "blend",
+      "inputs": {
+        "base": "cross_flash",
+        "layer": "impact_ring"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "with_sparks",
+      "type": "blend",
+      "inputs": {
+        "base": "with_ring",
+        "layer": "sparks"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "glowed",
+      "type": "glow",
+      "inputs": {
+        "image": "with_sparks"
+      },
+      "params": {
+        "radius": 2,
+        "intensity": 0.75
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "glowed"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0.2
+      }
+    }
+  ],
+  "output": "out"
+}
