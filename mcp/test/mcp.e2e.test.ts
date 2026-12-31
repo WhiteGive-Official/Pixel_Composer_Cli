@@ -428,6 +428,61 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
       "MCP serial and parallel nebula spritesheet.png must match byte-for-byte",
     );
 
+    // 3g. P5.4 optional WebGPU backend parity for MCP pixelfx_render / pixelfx_batch / describe
+    const descPmRes = await client.callTool({
+      name: "pixelfx_describe_node",
+      arguments: { type: "paletteMap" },
+    });
+    assert.equal(Boolean(descPmRes.isError), false);
+    const descPm = JSON.parse(
+      (descPmRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { node: { gpu: { supported: boolean } } };
+    assert.equal(descPm.node.gpu.supported, true);
+
+    const lavaAutoRes = await client.callTool({
+      name: "pixelfx_render",
+      arguments: { recipePath: "lava_cycle.json", outDir: "lava_auto_mcp", backend: "auto" },
+    });
+    assert.equal(Boolean(lavaAutoRes.isError), false, JSON.stringify(lavaAutoRes.content));
+    const lavaAutoPayload = JSON.parse(
+      (lavaAutoRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { backend: { requestedBackend: string; actualBackend: string } };
+    assert.equal(lavaAutoPayload.backend.requestedBackend, "auto");
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "lava_auto_mcp/spritesheet.png")).equals(
+        fs.readFileSync(path.join(lavaCliDir, "spritesheet.png")),
+      ),
+      true,
+      "MCP auto-backend and CLI lava_cycle spritesheet.png must match byte-for-byte",
+    );
+
+    const lavaBatchAutoRes = await client.callTool({
+      name: "pixelfx_batch",
+      arguments: {
+        backend: "auto",
+        manifest: {
+          tasks: [
+            { id: "lb1", recipe: "lava_cycle.json", outDir: "lava_batch_auto" },
+            { id: "sb1", recipe: "sword_palette_map.json", outDir: "sword_batch_auto" },
+          ],
+        },
+      },
+    });
+    assert.equal(Boolean(lavaBatchAutoRes.isError), false, JSON.stringify(lavaBatchAutoRes.content));
+    const lavaBatchAuto = JSON.parse(
+      (lavaBatchAutoRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { ok: boolean; requestedBackend: string; results: Array<{ id: string; backendInfo?: { actualBackend: string } }> };
+    assert.equal(lavaBatchAuto.ok, true);
+    assert.equal(lavaBatchAuto.requestedBackend, "auto");
+    assert.equal(lavaBatchAuto.results.length, 2);
+    assert.ok(lavaBatchAuto.results[0]?.backendInfo?.actualBackend);
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "lava_batch_auto/spritesheet.png")).equals(
+        fs.readFileSync(path.join(lavaCliDir, "spritesheet.png")),
+      ),
+      true,
+    );
+
     // 4. Copy preset & render inside outRoot
     const copyRes = await client.callTool({
       name: "pixelfx_copy_preset",

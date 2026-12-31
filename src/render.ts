@@ -323,7 +323,7 @@ function drawArc(
   }
 }
 
-function assertFrameIndex(index: number, frames: number): void {
+export function assertFrameIndex(index: number, frames: number): void {
   if (!Number.isInteger(index) || index < 0 || index >= frames) {
     throw new RangeError(
       `Frame index (${index}) must be an integer between 0 and ${frames - 1}`,
@@ -331,11 +331,26 @@ function assertFrameIndex(index: number, frames: number): void {
   }
 }
 
-function resolvePaletteRgb(palette: Palette): PaletteRgb {
+export function resolvePaletteRgb(palette: Palette): PaletteRgb {
   return Object.freeze(palette.map((hex) => Object.freeze(hexToRgb(hex))));
 }
 
-function renderGraphNode(
+export function sampleNodeParams(
+  node: ParsedGraphNode,
+  frameIndex: number,
+): Record<string, StaticParamValue> {
+  const staticParams: Record<string, StaticParamValue> = {};
+  for (const [key, value] of Object.entries(node.params)) {
+    if (typeof value === "object" && value !== null) {
+      staticParams[key] = sampleNumberParam(value, frameIndex);
+    } else {
+      staticParams[key] = value;
+    }
+  }
+  return staticParams;
+}
+
+export function renderGraphNode(
   node: ParsedGraphNode,
   inputs: Record<string, Uint8Array>,
   frameIndex: number,
@@ -351,14 +366,7 @@ function renderGraphNode(
   if (!spec) {
     throw new Error(`Unknown node type "${node.type}" on node "${node.id}"`);
   }
-  const staticParams: Record<string, StaticParamValue> = {};
-  for (const [key, value] of Object.entries(node.params)) {
-    if (typeof value === "object" && value !== null) {
-      staticParams[key] = sampleNumberParam(value, frameIndex);
-    } else {
-      staticParams[key] = value;
-    }
-  }
+  const staticParams = sampleNodeParams(node, frameIndex);
   const effectivePalette = nodePalette ?? palette;
   const rawOut = spec.run(inputs, staticParams, {
     size: Math.min(width, height),

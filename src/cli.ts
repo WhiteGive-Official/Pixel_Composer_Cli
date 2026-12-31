@@ -5,6 +5,7 @@ import {
   assertFileDoesNotClobberInputs,
   copyPresetToFile,
   describeNodeType,
+  disposeSharedGpuSession,
   extractPaletteFromPngFile,
   generateVariantsToDir,
   getBuiltinPalette,
@@ -18,10 +19,11 @@ import {
   savePaletteJsonFile,
   searchBuiltinPalettes,
   tuneRecipe,
+  validateBackendOption,
   validateRecipeValue,
   validateWorkersOption,
 } from "./engine.ts";
-import type { VariantSpec } from "./engine.ts";
+import type { RenderBackend, VariantSpec } from "./engine.ts";
 import type { EngineExportOptions, EngineTarget } from "./engine-export.ts";
 import { searchPresets } from "./presets.ts";
 import { getNodePalettes, getRecipeDimensions } from "./recipe.ts";
@@ -129,11 +131,12 @@ function parseRenderArgs(argv: readonly string[]): {
   readonly recipePath: string;
   readonly outDir: string;
   readonly workers?: number;
+  readonly backend?: RenderBackend;
   readonly engineExport?: EngineExportOptions;
 } {
   const { positionals, values } = parseFlags(
     argv,
-    new Set(["out", "workers", "engines", "atlas-cols", "atlas-padding", "pivot", "loop", "anim-name", "ppu"]),
+    new Set(["out", "workers", "backend", "engines", "atlas-cols", "atlas-padding", "pivot", "loop", "anim-name", "ppu"]),
     new Set(),
   );
   if (positionals.length > 1) {
@@ -154,6 +157,8 @@ function parseRenderArgs(argv: readonly string[]): {
 
   const workersRaw = parseOptionalIntFlag(values.get("workers"), "workers");
   const workers = workersRaw !== undefined ? validateWorkersOption(workersRaw) : undefined;
+  const backendRaw = values.get("backend");
+  const backend = backendRaw !== undefined ? validateBackendOption(backendRaw) : undefined;
   const enginesRaw = values.get("engines");
   const hasEngineExtras =
     values.has("atlas-cols") ||
@@ -168,7 +173,12 @@ function parseRenderArgs(argv: readonly string[]): {
     );
   }
   if (!enginesRaw) {
-    return { recipePath, outDir, ...(workers !== undefined ? { workers } : {}) };
+    return {
+      recipePath,
+      outDir,
+      ...(workers !== undefined ? { workers } : {}),
+      ...(backend !== undefined ? { backend } : {}),
+    };
   }
 
   const targets = enginesRaw
@@ -195,6 +205,7 @@ function parseRenderArgs(argv: readonly string[]): {
     recipePath,
     outDir,
     ...(workers !== undefined ? { workers } : {}),
+    ...(backend !== undefined ? { backend } : {}),
     engineExport: {
       targets,
       ...(colsRaw !== undefined ? { columns: Number(colsRaw) } : {}),
@@ -442,43 +453,51 @@ async function handleRender(argv: readonly string[]): Promise<void> {
   const args = parseRenderArgs(argv);
   const loaded = loadRawRecipeFile(args.recipePath, process.cwd());
   const validated = validateRecipeValue(loaded.raw, args.recipePath, loaded.recipeDir);
-  const exported = await renderValidatedToDirAsync(
-    loaded.raw,
-    validated.recipe,
-    validated.assets,
-    args.outDir,
-    process.cwd(),
-    {
-      protectedFiles: [loaded.resolvedPath, ...validated.assetPaths],
-      allowOverwrite: true,
-      ...(args.workers !== undefined ? { workers: args.workers } : {}),
-      ...(args.engineExport ? { engineExport: args.engineExport } : {}),
-    },
-  );
-  const { recipe } = validated;
-  const { width, height } = getRecipeDimensions(recipe);
-  const nodePalettes = getNodePalettes(recipe);
-  writeJson({
-    ok: true,
-    effect: recipe.effect,
-    ...(width === height ? { size: width } : {}),
-    width,
-    height,
-    frames: recipe.frames,
-    fps: recipe.fps,
-    seed: recipe.seed,
-    palette: recipe.palette,
-    ...(nodePalettes ? { nodePalettes } : {}),
-    ...(args.workers !== undefined ? { workersUsed: exported.workersUsed } : {}),
-    outDir: exported.outDir,
-    files: {
-      preview: exported.preview,
-      spritesheet: exported.spritesheet,
-      metadata: exported.metadata,
-      frames: exported.frames,
-    },
-    ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
-  });
+  try {
+    const exported = await renderValidatedToDirAsync(
+      loaded.raw,
+      validated.recipe,
+      validated.assets,
+      args.outDir,
+      process.cwd(),
+      {
+        protectedFiles: [loaded.resolvedPath, ...validated.assetPaths],
+        allowOverwrite: true,
+        ...(args.workers !== undefined ? { workers: args.workers } : {}),
+        ...(args.backend !== undefined ? { backend: args.backend } : {}),
+        ...(args.engineExport ? { engineExport: args.engineExport } : {}),
+      },
+    );
+    const { recipe } = validated;
+    const { width, height } = getRecipeDimensions(recipe);
+    const nodePalettes = getNodePalettes(recipe);
+    writeJson({
+      ok: true,
+      effect: recipe.effect,
+      ...(width === height ? { size: width } : {}),
+      width,
+      height,
+      frames: recipe.frames,
+      fps: recipe.fps,
+      seed: recipe.seed,
+      palette: recipe.palette,
+      ...(nodePalettes ? { nodePalettes } : {}),
+      ...(args.workers !== undefined ? { workersUsed: exported.workersUsed } : {}),
+      ...(exported.backendInfo ? { backend: exported.backendInfo } : {}),
+      outDir: exported.outDir,
+      files: {
+        preview: exported.preview,
+        spritesheet: exported.spritesheet,
+        metadata: exported.metadata,
+        frames: exported.frames,
+      },
+      ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
+    });
+  } finally {
+    if (args.backend !== undefined && args.backend !== "cpu") {
+      disposeSharedGpuSession();
+    }
+  }
 }
 
 function handlePresetCopy(argv: readonly string[]): void {
@@ -679,36 +698,53 @@ function handleTune(argv: readonly string[]): void {
 }
 
 async function handleBatch(argv: readonly string[]): Promise<void> {
-  const { positionals, values } = parseFlags(argv, new Set(["workers"]), new Set());
+  const { positionals, values } = parseFlags(argv, new Set(["workers", "backend"]), new Set());
   const manifestArg = positionals[0];
   if (positionals.length !== 1 || !manifestArg) {
-    throw new CliUsageError("Usage: node src/cli.ts batch <manifest.json> [--workers 1..32]");
+    throw new CliUsageError(
+      "Usage: node src/cli.ts batch <manifest.json> [--workers 1..32] [--backend cpu|auto|webgpu]",
+    );
   }
   const workersRaw = parseOptionalIntFlag(values.get("workers"), "workers");
   const workers = workersRaw !== undefined ? validateWorkersOption(workersRaw) : undefined;
+  const backendRaw = values.get("backend");
+  const backend = backendRaw !== undefined ? validateBackendOption(backendRaw) : undefined;
   const resolvedManifestPath = path.resolve(manifestArg);
   const realManifestPath = fs.existsSync(resolvedManifestPath)
     ? fs.realpathSync(resolvedManifestPath)
     : resolvedManifestPath;
   const text = fs.readFileSync(realManifestPath, "utf8");
   const raw = JSON.parse(text) as unknown;
-  const report = await runBatchManifestAsync(raw, path.dirname(realManifestPath), {
-    protectedFiles: [realManifestPath],
-    ...(workers !== undefined ? { workers } : {}),
-  });
-  const output = workers !== undefined ? report : {
-    ok: report.ok,
-    total: report.total,
-    succeeded: report.succeeded,
-    failed: report.failed,
-    results: report.results,
-  };
-  writeJson(output);
-  if (!report.ok) {
-    process.stderr.write(
-      `Batch finished with ${report.failed} failed task(s) out of ${report.total}\n`,
-    );
-    process.exitCode = 1;
+  try {
+    const report = await runBatchManifestAsync(raw, path.dirname(realManifestPath), {
+      protectedFiles: [realManifestPath],
+      ...(workers !== undefined ? { workers } : {}),
+      ...(backend !== undefined ? { backend } : {}),
+    });
+    const output =
+      workers !== undefined || backend !== undefined
+        ? {
+            ...report,
+            ...(backend !== undefined ? { requestedBackend: backend } : {}),
+          }
+        : {
+            ok: report.ok,
+            total: report.total,
+            succeeded: report.succeeded,
+            failed: report.failed,
+            results: report.results,
+          };
+    writeJson(output);
+    if (!report.ok) {
+      process.stderr.write(
+        `Batch finished with ${report.failed} failed task(s) out of ${report.total}\n`,
+      );
+      process.exitCode = 1;
+    }
+  } finally {
+    if (backend !== undefined && backend !== "cpu") {
+      disposeSharedGpuSession();
+    }
   }
 }
 

@@ -8,6 +8,15 @@ import {
   normalizeEngineExportOptions,
 } from "./engine-export.ts";
 import type { EngineExportOptions, EngineExportResult, EngineTarget } from "./engine-export.ts";
+import {
+  VALID_RENDER_BACKENDS,
+  disposeSharedGpuSession,
+  listGpuSupportedNodeTypes,
+  probeWebGpuCapability,
+  renderFramesWithBackend,
+  validateBackendOption,
+} from "./gpu/index.ts";
+import type { RenderBackend, RenderBackendInfo } from "./gpu/index.ts";
 import { exportArtifacts } from "./export.ts";
 import type { ExportResult } from "./export.ts";
 import { analyzeFrames, autoTuneRecipe, renderPreview } from "./inspect.ts";
@@ -96,6 +105,7 @@ export interface BatchTaskResult {
     readonly frames: readonly string[];
   };
   readonly engineExport?: EngineExportResult;
+  readonly backendInfo?: RenderBackendInfo;
   readonly error?: string;
 }
 
@@ -156,6 +166,11 @@ export function listCatalog(options?: {
   }));
   return {
     effects: ["shockwave", "graph"] as const,
+    backends: {
+      default: "cpu" as const,
+      supported: [...VALID_RENDER_BACKENDS],
+      gpuNodeTypes: [...listGpuSupportedNodeTypes()],
+    },
     nodes,
     presets,
   };
@@ -527,9 +542,17 @@ export async function renderValidatedToDirAsync(
     readonly allowOverwrite?: boolean;
     readonly engineExport?: EngineExportOptions;
     readonly workers?: number;
+    readonly backend?: RenderBackend;
   },
-): Promise<ExportResult & { readonly engineExport?: EngineExportResult; readonly workersUsed: number }> {
+): Promise<
+  ExportResult & {
+    readonly engineExport?: EngineExportResult;
+    readonly workersUsed: number;
+    readonly backendInfo?: RenderBackendInfo;
+  }
+> {
   const workers = validateWorkersOption(options?.workers);
+  const backend = options?.backend !== undefined ? validateBackendOption(options.backend) : undefined;
   const resolvedOut = resolveSafeWritePath(outDir, baseDir, options?.outRoot);
   const hasEngineExport =
     options !== undefined &&
@@ -564,12 +587,44 @@ export async function renderValidatedToDirAsync(
     assertNoExistingArtifacts(resolvedCandidates);
   }
 
-  const { frames: frameBuffers, workersUsed } = await renderFramesWithWorkers(
-    rawRecipe,
-    recipe,
-    assets,
-    workers,
-  );
+  let frameBuffers: Uint8Array[];
+  let workersUsed = 1;
+  let backendInfo: RenderBackendInfo | undefined;
+
+  if (backend !== undefined && backend !== "cpu") {
+    const gpuAttempt = await renderFramesWithBackend(recipe, assets, {
+      backend,
+      ...(workers > 1
+        ? {
+            cpuFallback: () =>
+              renderFramesWithWorkers(rawRecipe, recipe, assets, workers),
+          }
+        : {}),
+    });
+    backendInfo = gpuAttempt.backendInfo;
+    frameBuffers = gpuAttempt.frames;
+    workersUsed = gpuAttempt.workersUsed;
+  } else {
+    const wRes = await renderFramesWithWorkers(rawRecipe, recipe, assets, workers);
+    frameBuffers = wRes.frames;
+    workersUsed = wRes.workersUsed;
+    if (backend === "cpu") {
+      const cpuNodes =
+        recipe.effect === "graph"
+          ? getCompiledGraph(recipe).reachableOrder.map((n) => n.id)
+          : [recipe.effect];
+      backendInfo = {
+        requestedBackend: "cpu",
+        actualBackend: "cpu",
+        hardwareAccelerated: false,
+        adapterKind: "none",
+        provider: "none",
+        gpuNodes: [],
+        cpuNodes,
+      };
+    }
+  }
+
   const written = writeRenderedArtifacts(
     recipe,
     frameBuffers,
@@ -580,6 +635,7 @@ export async function renderValidatedToDirAsync(
   return {
     ...written,
     workersUsed,
+    ...(backendInfo ? { backendInfo } : {}),
   };
 }
 
@@ -819,13 +875,14 @@ export function generateVariantsToDir(
   return results;
 }
 
-export function runBatchManifest(
+function runBatchManifestInternal(
   manifestRaw: unknown,
   manifestDir: string,
-  opts?: RootOptions & {
+  opts: (RootOptions & {
     readonly outBaseDir?: string;
     readonly protectedFiles?: readonly string[];
-  },
+  }) | undefined,
+  includeCpuBackendInfo: boolean,
 ): BatchReport {
   if (!isPlainObject(manifestRaw) || !Array.isArray(manifestRaw.tasks)) {
     throw new Error('Batch manifest must be an object with a "tasks" array');
@@ -989,6 +1046,22 @@ export function runBatchManifest(
           frames: exported.frames,
         },
         ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
+        ...(includeCpuBackendInfo
+          ? {
+              backendInfo: {
+                requestedBackend: "cpu" as const,
+                actualBackend: "cpu" as const,
+                hardwareAccelerated: false,
+                adapterKind: "none" as const,
+                provider: "none" as const,
+                gpuNodes: [],
+                cpuNodes:
+                  entry.validated.recipe.effect === "graph"
+                    ? getCompiledGraph(entry.validated.recipe).reachableOrder.map((n) => n.id)
+                    : [entry.validated.recipe.effect],
+              },
+            }
+          : {}),
       });
     } catch (err) {
       failed++;
@@ -1008,6 +1081,17 @@ export function runBatchManifest(
     failed,
     results,
   };
+}
+
+export function runBatchManifest(
+  manifestRaw: unknown,
+  manifestDir: string,
+  opts?: RootOptions & {
+    readonly outBaseDir?: string;
+    readonly protectedFiles?: readonly string[];
+  },
+): BatchReport {
+  return runBatchManifestInternal(manifestRaw, manifestDir, opts, false);
 }
 
 export function previewRecipe(
@@ -1115,12 +1199,15 @@ export async function runBatchManifestAsync(
     readonly outBaseDir?: string;
     readonly protectedFiles?: readonly string[];
     readonly workers?: number;
+    readonly backend?: RenderBackend;
   },
 ): Promise<BatchReport & { readonly workersUsed: number }> {
   const workers = validateWorkersOption(opts?.workers);
-  if (workers <= 1) {
+  const backend = opts?.backend !== undefined ? validateBackendOption(opts.backend) : undefined;
+  if (workers <= 1 && (backend === undefined || backend === "cpu")) {
+    const rep = runBatchManifestInternal(manifestRaw, manifestDir, opts, backend === "cpu");
     return {
-      ...runBatchManifest(manifestRaw, manifestDir, opts),
+      ...rep,
       workersUsed: 1,
     };
   }
@@ -1247,9 +1334,47 @@ export async function runBatchManifestAsync(
 
   let workersUsed = 1;
   const renderedMap = new Map<string, Uint8Array[]>();
+  const backendInfoMap = new Map<string, RenderBackendInfo>();
   const renderErrors = new Map<string, string>();
 
-  if (validEntries.length === 1) {
+  if (backend !== undefined && backend !== "cpu") {
+    // Run GPU-assisted batch tasks sequentially sharing one GpuSession to avoid
+    // spawning worker threads that duplicate devices or contend on the GPU queue.
+    for (const entry of validEntries) {
+      try {
+        preflightBatchTaskOutput(
+          entry.task,
+          entry.validated.recipe,
+          outBaseDir,
+          protectedList,
+          opts?.outRoot,
+        );
+        const gpuAttempt = await renderFramesWithBackend(
+          entry.validated.recipe,
+          entry.validated.assets,
+          {
+            backend,
+            ...(workers > 1
+              ? {
+                  cpuFallback: () =>
+                    renderFramesWithWorkers(
+                      entry.effectiveRaw,
+                      entry.validated.recipe,
+                      entry.validated.assets,
+                      workers,
+                    ),
+                }
+              : {}),
+          },
+        );
+        backendInfoMap.set(entry.task.id, gpuAttempt.backendInfo);
+        renderedMap.set(entry.task.id, gpuAttempt.frames);
+        workersUsed = Math.max(workersUsed, gpuAttempt.workersUsed);
+      } catch (err) {
+        renderErrors.set(entry.task.id, err instanceof Error ? err.message : String(err));
+      }
+    }
+  } else if (validEntries.length === 1) {
     const only = validEntries[0]!;
     try {
       preflightBatchTaskOutput(
@@ -1360,6 +1485,22 @@ export async function runBatchManifestAsync(
         hasEngineExport ? task.engineExport! : undefined,
       );
       succeeded++;
+      const bInfo: RenderBackendInfo | undefined =
+        backendInfoMap.get(task.id) ??
+        (backend === "cpu"
+          ? {
+              requestedBackend: "cpu",
+              actualBackend: "cpu",
+              hardwareAccelerated: false,
+              adapterKind: "none",
+              provider: "none",
+              gpuNodes: [],
+              cpuNodes:
+                entry.validated.recipe.effect === "graph"
+                  ? getCompiledGraph(entry.validated.recipe).reachableOrder.map((n) => n.id)
+                  : [entry.validated.recipe.effect],
+            }
+          : undefined);
       results.push({
         id: task.id,
         status: "ok",
@@ -1371,6 +1512,7 @@ export async function runBatchManifestAsync(
           frames: exported.frames,
         },
         ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
+        ...(bInfo ? { backendInfo: bInfo } : {}),
       });
     } catch (err) {
       failed++;
@@ -1395,10 +1537,15 @@ export async function runBatchManifestAsync(
 
 export {
   MAX_WORKERS,
+  disposeSharedGpuSession,
   extractPaletteFromPngFile,
   getBuiltinPalette,
   getPresetMeta,
   importPaletteFile,
+  listGpuSupportedNodeTypes,
+  probeWebGpuCapability,
   searchBuiltinPalettes,
+  validateBackendOption,
   validateWorkersOption,
 };
+export type { RenderBackend, RenderBackendInfo };

@@ -9,6 +9,7 @@ import {
   assertFileDoesNotClobberInputs,
   copyPresetToFile,
   describeNodeType,
+  disposeSharedGpuSession,
   extractPaletteFromPngFile,
   generateVariantsToDir,
   getBuiltinPalette,
@@ -261,7 +262,7 @@ server.tool(
 
 server.tool(
   "pixelfx_describe_node",
-  "Return live port, parameter type, range, default, unit, and animatability schema for a node type.",
+  "Return live port, parameter type, range, default, unit, animatability, palette, and GPU backend support schema for a node type.",
   {
     type: z.string().min(1),
   },
@@ -551,7 +552,7 @@ server.tool(
 
 server.tool(
   "pixelfx_render",
-  "Render a recipe (or with optional overrides) to PNG frames, spritesheet, GIF preview, metadata, and optional Godot 4 / Unity 6 engine atlas exports inside outRoot.",
+  "Render a recipe (or with optional overrides) to PNG frames, spritesheet, GIF preview, metadata, and optional Godot 4 / Unity 6 engine atlas exports inside outRoot. Supports optional backend ('cpu' default, 'auto' with safe fallback, or 'webgpu' for paletteMap/paletteCycle/outline WGSL compute shaders).",
   {
     recipePath: z.string().min(1).optional(),
     recipe: z.record(z.unknown()).optional(),
@@ -559,6 +560,7 @@ server.tool(
     outDir: z.string().min(1),
     overwrite: z.boolean().optional(),
     workers: z.number().int().min(1).max(32).optional(),
+    backend: z.enum(["cpu", "auto", "webgpu"]).optional(),
     engines: z.array(z.enum(["godot4", "unity6"])).min(1).optional(),
     atlasColumns: z.number().int().min(1).max(64).optional(),
     atlasPadding: z.number().int().min(0).max(16).optional(),
@@ -579,6 +581,7 @@ server.tool(
     outDir,
     overwrite,
     workers,
+    backend,
     engines,
     atlasColumns,
     atlasPadding,
@@ -632,6 +635,7 @@ server.tool(
           protectedFiles: [...input.protectedFiles, ...validated.assetPaths],
           allowOverwrite: overwrite === true,
           ...(workers !== undefined ? { workers } : {}),
+          ...(backend !== undefined ? { backend } : {}),
           ...(engineExport ? { engineExport } : {}),
         },
       );
@@ -649,6 +653,7 @@ server.tool(
         palette: validated.recipe.palette,
         ...(nodePalettes ? { nodePalettes } : {}),
         ...(workers !== undefined ? { workersUsed: exported.workersUsed } : {}),
+        ...(exported.backendInfo ? { backend: exported.backendInfo } : {}),
         outDir: exported.outDir,
         files: {
           preview: exported.preview,
@@ -666,13 +671,14 @@ server.tool(
 
 server.tool(
   "pixelfx_batch",
-  "Execute a batch manifest JSON inside locked workRoot/outRoot and return per-task results.",
+  "Execute a batch manifest JSON inside locked workRoot/outRoot and return per-task results. Supports optional backend ('cpu' default, 'auto' with safe fallback, or 'webgpu' sharing a single GPU session across tasks).",
   {
     manifestPath: z.string().min(1).optional(),
     manifest: z.record(z.unknown()).optional(),
     workers: z.number().int().min(1).max(32).optional(),
+    backend: z.enum(["cpu", "auto", "webgpu"]).optional(),
   },
-  async ({ manifestPath, manifest, workers }) => {
+  async ({ manifestPath, manifest, workers, backend }) => {
     try {
       const hasPath = manifestPath !== undefined;
       const hasInline = manifest !== undefined;
@@ -701,14 +707,21 @@ server.tool(
         outBaseDir,
         protectedFiles,
         ...(workers !== undefined ? { workers } : {}),
+        ...(backend !== undefined ? { backend } : {}),
       });
-      const payload = workers !== undefined ? report : {
-        ok: report.ok,
-        total: report.total,
-        succeeded: report.succeeded,
-        failed: report.failed,
-        results: report.results,
-      };
+      const payload =
+        workers !== undefined || backend !== undefined
+          ? {
+              ...report,
+              ...(backend !== undefined ? { requestedBackend: backend } : {}),
+            }
+          : {
+              ok: report.ok,
+              total: report.total,
+              succeeded: report.succeeded,
+              failed: report.failed,
+              results: report.results,
+            };
       return {
         isError: !report.ok,
         content: [{ type: "text" as const, text: JSON.stringify(payload) }],
@@ -718,6 +731,16 @@ server.tool(
     }
   },
 );
+
+process.once("exit", () => {
+  disposeSharedGpuSession();
+});
+for (const sig of ["SIGINT", "SIGTERM"] as const) {
+  process.once(sig, () => {
+    disposeSharedGpuSession();
+    process.exit(0);
+  });
+}
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

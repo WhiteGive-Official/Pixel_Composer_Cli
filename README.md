@@ -14,8 +14,11 @@ The core CLI runs completely offline on Node.js 24 + TypeScript with only two pu
 ## Installation
 
 ```bash
-# Base CLI & engine (2 runtime deps: pngjs, omggif)
+# Base CLI & engine (2 runtime deps: pngjs, omggif; optional webgpu for GPU compute)
 npm install
+
+# CPU-only lightweight install (skip optional native webgpu / Dawn addon ~131 MB)
+npm install --omit=optional
 
 # Optional: local stdio MCP adapter (isolated dependencies)
 npm --prefix mcp install
@@ -56,8 +59,13 @@ node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
 node src/cli.ts render presets/nebula.json --out output/p53/nebula --workers 4
 node src/cli.ts batch examples/batch_manifest.json --workers 4
 
-# Reproducible CPU performance benchmark (pure render vs PNG/GIF encode vs export)
+# Optional WebGPU backend (cpu default | auto with safe fallback | webgpu strict)
+node src/cli.ts render examples/lava_cycle.json --out output/p54/lava --backend webgpu
+node src/cli.ts batch examples/batch_manifest.json --backend auto
+
+# Reproducible CPU/GPU performance benchmark (pure render vs PNG/GIF encode vs export vs WebGPU)
 node scripts/benchmark.ts --label local --repeats 3 --workers 1,2,4,8 --out output/p53/bench.json
+node scripts/benchmark.ts --label p54 --repeats 5 --gpu-only --out output/p54/bench_gpu.json
 
 # Optional Godot 4 & Unity 6 multi-row atlas export (default render unchanged)
 node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --pivot 0.5,0.5 --loop false --anim-name hit_spark
@@ -218,6 +226,19 @@ Engine export is **opt-in** via CLI (`--engines godot4,unity6`), MCP (`pixelfx_r
 - **Cross-frame static subgraph cache**: scoped to each `createRenderer` instance with bounded limits (`16 MiB` / `64` entries). Only nodes that are explicitly time-independent, have no animated keyframe tracks, and whose upstream inputs are all static are reused across frames (e.g., `lava_cycle`'s static `fractalNoise` + `colorize` branches and `sword_glow`'s `png` node evaluate once per sequence). `particles`, `ripples`, `sparkle`, `paletteCycle`, flowing `fractalNoise`, `loop: true` `cellular`, and unknown node types stay dynamic. Returned frame buffers are always copied so caller mutations never pollute cached state.
 - **Hotspot optimizations**: `cellular` precomputes cell feature point offsets once per frame and compares squared distances before taking `Math.sqrt`; `fractalNoise` moves the octave loop outside `(y, x)` and reuses per-row lattice hashes across consecutive rows. All outputs remain bit-for-bit deterministic (exact match with the 21-recipe / 372-frame SHA256 baseline).
 - **Optional `worker_threads` (`--workers` / `workers`, `1..32`, default `1`)**: available on CLI `render`/`batch` and MCP `pixelfx_render`/`pixelfx_batch` (small renders below `131,072` total pixels automatically stay serial). Main thread owns all preflight checks, PNG decoding, and file writes; workers return transferred RGBA buffers cleanly and terminate in `finally`. On current small canvas budgets, serial + hotspot optimizations are often faster than cold-spawning workers due to Node TypeScript worker startup overhead; workers pay off on heavier high-resolution renders (e.g., `256×256×16` with large `glow`) and large multi-task batches.
+
+## Optional WebGPU Backend (`--backend` / `backend`)
+
+- **Opt-in & non-breaking**: sync CPU rendering remains the default (`backend: "cpu"`). Optional dependency `webgpu` (`dawn-gpu/node-webgpu` v0.6.2, prebuilt Dawn native addon, ~131 MB on disk) is loaded lazily only when `auto` or `webgpu` is requested; use `npm install --omit=optional` for CPU-only installs. TypeScript compilation uses minimal structural interfaces and does not require `@webgpu/types`.
+- **Supported backend values** (CLI `render`/`batch` `--backend` and MCP `pixelfx_render`/`pixelfx_batch` `backend`):
+  - `cpu` (default): synchronous CPU engine (or `worker_threads` when `workers > 1`).
+  - `auto`: uses WebGPU when a compatible adapter is available and the recipe contains GPU-supported nodes; safely falls back to CPU on missing runtime, unsupported recipes, or runtime faults, disclosing `fallbackReason`.
+  - `webgpu`: requires an available adapter and at least one GPU-supported node; throws a clear error instead of falling back silently.
+- **First-batch WGSL compute shaders (exact integer arithmetic, byte-for-byte RGBA8 parity with CPU)**: `paletteMap` (2–256 colors, `rgb` / `512×`-scaled integer `redmean`, smallest-index tie-breaking, duplicates, alpha preservation), `paletteCycle` (forward/reverse, cycles, offset, local segments, duplicates, `exactMatch`), and `outline` (radii `1..6`, 4-way/8-way, alpha threshold, animated `brightness`/`alpha`, explicit node-level `palette`). Mixed graphs keep all other nodes on CPU without double colorization or shared-branch mutation.
+- **Hardware reporting & resource safety**: software/fallback adapters (`isFallbackAdapter`, SwiftShader, llvmpipe, WARP/Microsoft Basic Render Driver) and unknown adapters are never labeled `hardwareAccelerated: true`. Pipelines and pooled buffers are bounded (`16 MiB` / `24` entries), device loss recovers on next acquisition, and GPU-assisted batches share a single session sequentially (avoiding duplicate devices or queue contention). All frames render in memory before writing files — zero partial exports on GPU failure.
+- **Real RTX 5060 Laptop GPU measurements** (`node 24.21.0`, `webgpu@0.6.2`, D3D12 driver `32.0.16.1088`, `isFallbackAdapter: false`, `deviceInitMs: 30.02 ms`, cold compile `9.70–14.55 ms` per shader once cached):
+  - Small sprites (`48×48` to `64×64`) are typically **not accelerated** due to per-dispatch upload/readback overhead (`sword_palette_map` `48×48×1`: CPU `0.11 ms` vs GPU `0.34 ms`, `0.31×`; `comet`/`orb`/`fire`/`explosion`/`portal`/`smoke`: `0.67×–0.88×`; `lava_cycle`: `2.67 ms` vs `2.60 ms`, `1.02×`).
+  - Heavy 256-color workload (`256×256×12`, `paletteMap(redmean)` + `paletteCycle` + `outline(r=6, 8-way)`): CPU `85.57 ms` vs GPU warm `35.47 ms` (**`2.41×`** end-to-end speedup; `8.35 ms` GPU dispatch/transfer/readback across 25 dispatches).
 
 ## Output Format Limits
 

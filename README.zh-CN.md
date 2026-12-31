@@ -14,8 +14,11 @@
 ## 安装
 
 ```bash
-# 基础 CLI 与引擎（仅 2 个运行时依赖：pngjs、omggif）
+# 基础 CLI 与引擎（仅 2 个核心运行时依赖：pngjs、omggif；可选 webgpu 用于 GPU 计算）
 npm install
+
+# 纯 CPU 精简安装（跳过约 131 MB 的可选 webgpu / Dawn 原生扩展）
+npm install --omit=optional
 
 # 可选：本地 stdio MCP 适配层（依赖独立隔离安装）
 npm --prefix mcp install
@@ -56,8 +59,13 @@ node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
 node src/cli.ts render presets/nebula.json --out output/p53/nebula --workers 4
 node src/cli.ts batch examples/batch_manifest.json --workers 4
 
-# 可复现性能基准脚本（区分纯渲染、PNG/GIF 编码与完整导出）
+# 可选 WebGPU 后端（默认 cpu | auto 不可用/失败自动回退 | webgpu 严格模式）
+node src/cli.ts render examples/lava_cycle.json --out output/p54/lava --backend webgpu
+node src/cli.ts batch examples/batch_manifest.json --backend auto
+
+# 可复现性能基准脚本（区分纯渲染、PNG/GIF 编码、完整导出与 WebGPU 初始化/冷启动/热运行/读回）
 node scripts/benchmark.ts --label local --repeats 3 --workers 1,2,4,8 --out output/p53/bench.json
+node scripts/benchmark.ts --label p54 --repeats 5 --gpu-only --out output/p54/bench_gpu.json
 
 # 可选：额外导出 Godot 4 与 Unity 6 多行精灵图集（不影响默认导出）
 node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --pivot 0.5,0.5 --loop false --anim-name hit_spark
@@ -218,6 +226,19 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 - **跨帧静态子图缓存**：严格限定在单个 `createRenderer` 实例作用域内（上限 `16 MiB` / `64` 条）。仅当节点自身无时间依赖、无动画轨道且所有上游均静态时才复用（例如 `lava_cycle` 的静态 `fractalNoise`/`colorize` 与 `sword_glow` 的 `png` 节点仅计算 1 次）。`particles`、`ripples`、`sparkle`、`paletteCycle`、带流动的 `fractalNoise`、`loop: true` 的 `cellular` 及未知节点类型均保守按动态处理；返回帧缓冲区始终拷贝，避免调用方修改污染缓存。
 - **计算热点优化**：`cellular` 按帧预计算格点特征偏移并用平方距离比较替代逐像素重复哈希、三角函数与 `Math.hypot`；`fractalNoise` 将倍频循环外提至 `(y, x)` 之外并跨行复用格点哈希。全部输出保持严格确定性（精确匹配 21 份旧配方 / 372 帧 SHA256 基线）。
 - **可选 `worker_threads`（`--workers` / `workers`，范围 `1..32`，默认 `1`）**：接入 CLI `render`/`batch` 与 MCP `pixelfx_render`/`pixelfx_batch`（总像素低于 `131,072` 的小任务自动走串行）。主线程保留全部输入/输出预检、PNG 解码与写盘控制，worker 仅负责计算并零拷贝传回帧缓冲且在结束时可靠释放。在当前小画布预算下，热点优化后的单线程常快于冷启动 worker（受 Node TypeScript worker 启动开销影响）；多线程收益主要体现在高负载重计算渲染（如 `256×256×16` 大半径 `glow`）与多任务批量队列。
+
+## 可选 WebGPU 后端（`--backend` / `backend`）
+
+- **可选且默认兼容**：同步 CPU 渲染保持默认（`backend: "cpu"`）。可选依赖 `webgpu`（`dawn-gpu/node-webgpu` v0.6.2，预编译 Dawn 原生插件，磁盘占用约 131 MB）仅在显式请求 `auto` 或 `webgpu` 时惰性加载；纯 CPU 环境可使用 `npm install --omit=optional` 安装。TypeScript 检查使用最小结构接口，不强制依赖 `@webgpu/types`。
+- **后端取值**（CLI `render`/`batch` 的 `--backend` 与 MCP `pixelfx_render`/`pixelfx_batch` 的 `backend`）：
+  - `cpu`（默认）：CPU 渲染（`workers > 1` 时可启用 `worker_threads`）。
+  - `auto`：适配器可用且配方包含受支持 GPU 节点时走 WebGPU；运行时缺失、无适用节点或执行失败时安全回退 CPU 并通过 `fallbackReason` 披露原因。
+  - `webgpu`：严格要求可用适配器及至少一个受支持 GPU 节点，不可用或失败时直接返回清晰错误，不静默回退。
+- **首批 WGSL compute shader（纯整数/定点精确算法，与 CPU RGBA8 逐字节一致）**：`paletteMap`（2–256 色、`rgb` 与放大 512 倍的精确整数 `redmean`、等距取最小索引、重复色、透明度保留）、`paletteCycle`（正反向、循环次数、偏移、局部色段、重复色、`exactMatch`）、`outline`（半径 `1..6`、四/八邻域、透明度阈值、动画 `brightness`/`alpha`、显式节点独立 `palette`）。混合图中其余节点保留 CPU 执行，避免重复着色或污染共享分支。
+- **适配器披露与资源安全**：软件/回退适配器（`isFallbackAdapter`、SwiftShader、llvmpipe、WARP/Microsoft Basic Render Driver）及未知适配器绝不标记为 `hardwareAccelerated: true`。管线与缓冲池有界复用（`16 MiB` / `24` 条），设备丢失后下次获取自动重建；GPU 批量任务复用同一会话顺序执行，避免重复创建设备与并发争抢。全部帧在内存中完成后再写盘，GPU 失败零半残导出。
+- **本机 RTX 5060 Laptop GPU 实测**（Node `24.21.0`，`webgpu@0.6.2`，D3D12 驱动 `32.0.16.1088`，`isFallbackAdapter: false`，设备初始化 `30.02 ms`，着色器冷编译 `9.70–14.55 ms` 首次后缓存）：
+  - 小图配方（`48×48`～`64×64`）受调度与读回开销主导，通常**未获加速**（`sword_palette_map` `48×48×1`：CPU `0.11 ms` vs GPU `0.34 ms`，`0.31×`；`comet`/`orb`/`fire`/`explosion`/`portal`/`smoke`：`0.67×–0.88×`；`lava_cycle`：`2.67 ms` vs `2.60 ms`，`1.02×`）。
+  - 高负载 256 色配方（`256×256×12`，`paletteMap(redmean)` + `paletteCycle` + `outline(r=6, 8邻域)`）：CPU `85.57 ms` vs GPU 热运行 `35.47 ms`（端到端提速 **`2.41×`**，25 次调度传输与读回仅 `8.35 ms`）。
 
 ## 导出格式限制
 

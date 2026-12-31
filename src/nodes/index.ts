@@ -1,3 +1,4 @@
+import { GPU_SUPPORTED_NODE_TYPES } from "../gpu/types.ts";
 import { cellularNode } from "./cellular.ts";
 import {
   applyPaletteMapping,
@@ -126,6 +127,10 @@ export function describeNode(spec: NodeSpec) {
       format: "#RRGGBB",
       allowDuplicates: true,
       behavior: paletteBehavior,
+    },
+    gpu: {
+      supported: GPU_SUPPORTED_NODE_TYPES.has(spec.type),
+      backend: "webgpu",
     },
   };
 }

@@ -20,6 +20,9 @@
     "omggif": "^1.0.10",
     "pngjs": "^7.0.0"
   },
+  "optionalDependencies": {
+    "webgpu": "^0.6.2"
+  },
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@types/omggif": "^1.0.5",

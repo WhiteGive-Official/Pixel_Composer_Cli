@@ -4,6 +4,13 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { loadRawRecipeFile, runBatchManifestAsync, validateRecipeValue } from "../src/engine.ts";
 import { composeSpritesheet, encodeGif, encodePng, exportArtifacts } from "../src/export.ts";
+import {
+  acquireSharedGpuSession,
+  createTimingAccumulator,
+  disposeSharedGpuSession,
+  probeWebGpuCapability,
+  renderGraphFramesWithGpuSession,
+} from "../src/gpu/index.ts";
 import type { DecodedAsset } from "../src/nodes/index.ts";
 import { getRecipeDimensions, parseRecipe } from "../src/recipe.ts";
 import type { Recipe } from "../src/recipe.ts";
@@ -85,11 +92,15 @@ function parseArgs(argv: readonly string[]): {
   readonly label: string;
   readonly repeats: number;
   readonly workers: readonly number[];
+  readonly includeGpu: boolean;
+  readonly gpuOnly: boolean;
   readonly outFile?: string;
 } {
   let label = "after";
   let repeats = 3;
   let workers: number[] = [1, 2, 4, 8];
+  let includeGpu = false;
+  let gpuOnly = false;
   let outFile: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
@@ -103,6 +114,11 @@ function parseArgs(argv: readonly string[]): {
         .split(",")
         .map((s) => Number.parseInt(s.trim(), 10))
         .filter((n) => Number.isInteger(n) && n >= 1);
+    } else if (a === "--include-gpu") {
+      includeGpu = true;
+    } else if (a === "--gpu-only") {
+      includeGpu = true;
+      gpuOnly = true;
     } else if (a === "--out" && argv[i + 1]) {
       outFile = argv[++i]!;
     }
@@ -111,9 +127,87 @@ function parseArgs(argv: readonly string[]): {
     label,
     repeats,
     workers: workers.length > 0 ? workers : [1],
+    includeGpu,
+    gpuOnly,
     ...(outFile ? { outFile } : {}),
   };
 }
+
+function makePaletteHex(count: number): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const r = Math.floor((i * 255) / Math.max(1, count - 1));
+    const g = (i * 53 + 11) & 255;
+    const b = (255 - r + (i * 17)) & 255;
+    out.push(
+      `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`.toUpperCase(),
+    );
+  }
+  return out;
+}
+
+const GPU_CASES: readonly BenchCase[] = [
+  { id: "lava_cycle", label: "64x64x12 paletteCycle", recipePath: "examples/lava_cycle.json" },
+  { id: "sword_palette_map", label: "48x48x1 paletteMap", recipePath: "examples/sword_palette_map.json" },
+  { id: "comet", label: "64x64x14 outline", recipePath: "examples/comet.json" },
+  { id: "orb", label: "64x64x12 outline", recipePath: "examples/orb.json" },
+  { id: "fire", label: "64x64x12 outline", recipePath: "presets/fire.json" },
+  { id: "explosion", label: "64x64x14 outline", recipePath: "presets/explosion.json" },
+  { id: "portal", label: "64x64x12 outline", recipePath: "presets/portal.json" },
+  { id: "smoke", label: "64x64x14 outline", recipePath: "presets/smoke.json" },
+  {
+    id: "gpu_stress_256c",
+    label: "256x256x12 256-color redmean+cycle+outline(r=6,8-way)",
+    inlineRecipe: {
+      effect: "graph",
+      width: 256,
+      height: 256,
+      frames: 12,
+      fps: 12,
+      seed: 540,
+      palette: makePaletteHex(256),
+      nodes: [
+        {
+          id: "noise",
+          type: "fractalNoise",
+          inputs: {},
+          params: { scale: 24, octaves: 3, persistence: 0.5, flowX: 1, loop: true, period: 12 },
+        },
+        {
+          id: "map",
+          type: "paletteMap",
+          inputs: { image: "noise" },
+          params: { metric: "redmean" },
+        },
+        {
+          id: "cycle",
+          type: "paletteCycle",
+          inputs: { image: "map" },
+          params: { direction: "forward", cycles: 1, offset: 0, rangeStart: 0, rangeEnd: -1, exactMatch: false },
+        },
+        {
+          id: "ring",
+          type: "ring",
+          inputs: {},
+          params: { radius: 0.34, width: 0.08, cx: 0.5, cy: 0.5 },
+        },
+        {
+          id: "outline",
+          type: "outline",
+          inputs: { image: "ring" },
+          params: { width: 6, mode: "eight", brightness: 0.25, alpha: 1 },
+        },
+        {
+          id: "mix",
+          type: "blend",
+          inputs: { base: "cycle", layer: "outline" },
+          params: { mode: "normal", opacity: 0.9 },
+        },
+      ],
+      output: "mix",
+    },
+  },
+];
 
 function runSerial(
   recipe: Recipe,
@@ -132,8 +226,10 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const cpuInfo = os.cpus();
   const casesOut: unknown[] = [];
+  const batchResults: unknown[] = [];
 
-  for (const c of CASES) {
+  if (!args.gpuOnly) {
+    for (const c of CASES) {
     let rawRecipe: Record<string, unknown>;
     let recipe: Recipe;
     let assets: ReadonlyMap<string, DecodedAsset>;
@@ -249,7 +345,6 @@ async function main(): Promise<void> {
   }
 
   // 4. Multi-task batch benchmark (serial vs parallel workers)
-  const batchResults: unknown[] = [];
   const batchTasks = [
     { id: "cloudscape", recipe: path.resolve("presets/cloudscape.json"), outDir: "cloudscape" },
     { id: "water_ripples", recipe: path.resolve("presets/water_ripples.json"), outDir: "water_ripples" },
@@ -274,6 +369,104 @@ async function main(): Promise<void> {
       fs.rmSync(tmpBatch, { recursive: true, force: true });
     }
   }
+  }
+
+  // 5. Optional WebGPU vs CPU benchmark (init, cold compile, warm end-to-end, transfer+readback)
+  let gpuSection: unknown = undefined;
+  if (args.includeGpu) {
+    const cap = await probeWebGpuCapability();
+    if (!cap.available) {
+      gpuSection = {
+        available: false,
+        hardwareAccelerated: false,
+        adapterKind: cap.adapterKind,
+        reason: cap.reason,
+        cases: [],
+      };
+    } else {
+      const acquired = await acquireSharedGpuSession();
+      const session = acquired.session;
+      const gpuCasesOut: unknown[] = [];
+      try {
+        for (const c of GPU_CASES) {
+          let recipe: Recipe;
+          let assets: ReadonlyMap<string, DecodedAsset>;
+          if (c.recipePath) {
+            const loaded = loadRawRecipeFile(c.recipePath, process.cwd());
+            const validated = validateRecipeValue(loaded.raw, c.recipePath, loaded.recipeDir);
+            recipe = validated.recipe;
+            assets = validated.assets;
+          } else {
+            recipe = parseRecipe(c.inlineRecipe!);
+            assets = new Map();
+          }
+          if (recipe.effect !== "graph") continue;
+          const { width, height } = getRecipeDimensions(recipe);
+
+          // CPU warmup + repeats
+          runSerial(recipe, assets, false);
+          const cpuTimes: number[] = [];
+          for (let r = 0; r < args.repeats; r++) {
+            const t0 = performance.now();
+            runSerial(recipe, assets, false);
+            cpuTimes.push(performance.now() - t0);
+          }
+          const cpuMed = median(cpuTimes);
+
+          // GPU cold run (includes first shader compile for each node type)
+          const coldTimer = createTimingAccumulator();
+          const tCold = performance.now();
+          const coldRes = await renderGraphFramesWithGpuSession(recipe, assets, session, {
+            timer: coldTimer,
+          });
+          const gpuColdMs = performance.now() - tCold;
+
+          // GPU warm repeats (pipelines + buffers reused)
+          const warmTimes: number[] = [];
+          const warmDispatchTimes: number[] = [];
+          let lastTimer = coldTimer;
+          for (let r = 0; r < args.repeats; r++) {
+            const tAcc = createTimingAccumulator();
+            const t0 = performance.now();
+            await renderGraphFramesWithGpuSession(recipe, assets, session, { timer: tAcc });
+            warmTimes.push(performance.now() - t0);
+            warmDispatchTimes.push(tAcc.dispatchAndReadbackMs);
+            lastTimer = tAcc;
+          }
+          const gpuWarmMed = median(warmTimes);
+          const gpuTransferMed = median(warmDispatchTimes);
+
+          gpuCasesOut.push({
+            id: c.id,
+            label: c.label,
+            dimensions: `${width}x${height}x${recipe.frames}`,
+            gpuNodes: coldRes.gpuNodes,
+            cpuNodes: coldRes.cpuNodes,
+            dispatchCount: lastTimer.dispatchCount,
+            uploadBytes: lastTimer.uploadBytes,
+            readbackBytes: lastTimer.readbackBytes,
+            cpuWarmMs: roundMs(cpuMed),
+            gpuColdMs: roundMs(gpuColdMs),
+            gpuColdCompileMs: roundMs(coldTimer.coldCompileMs),
+            gpuWarmEndToEndMs: roundMs(gpuWarmMed),
+            gpuDispatchAndReadbackMs: roundMs(gpuTransferMed),
+            speedup: gpuWarmMed > 0 ? Number((cpuMed / gpuWarmMed).toFixed(2)) : null,
+          });
+        }
+      } finally {
+        disposeSharedGpuSession();
+      }
+      gpuSection = {
+        available: true,
+        hardwareAccelerated: session.hardwareAccelerated,
+        adapterKind: session.adapterKind,
+        provider: session.provider,
+        adapter: session.adapter,
+        deviceInitMs: roundMs(acquired.initMs),
+        cases: gpuCasesOut,
+      };
+    }
+  }
 
   const report = {
     label: args.label,
@@ -289,6 +482,7 @@ async function main(): Promise<void> {
     repeats: args.repeats,
     cases: casesOut,
     batch: batchResults,
+    ...(gpuSection !== undefined ? { gpu: gpuSection } : {}),
   };
 
   const json = `${JSON.stringify(report, null, 2)}\n`;

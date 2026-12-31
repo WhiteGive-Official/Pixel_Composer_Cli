@@ -1,0 +1,61 @@
+export {
+  classifyRecipeNodes,
+  listGpuSupportedNodeTypes,
+  packPaletteRgb,
+  renderFramesWithBackend,
+  renderGraphFramesWithGpuSession,
+  validateBackendOption,
+} from "./backend.ts";
+export {
+  GPU_BUFFER_CACHE_MAX_BYTES,
+  GPU_BUFFER_CACHE_MAX_ENTRIES,
+  acquireSharedGpuSession,
+  createGpuSession,
+  createTimingAccumulator,
+  defaultLoadWebGpuRuntime,
+  disposeSharedGpuSession,
+  probeWebGpuCapability,
+  setWebGpuRuntimeLoaderForTests,
+  snapshotTiming,
+} from "./runtime.ts";
+export type { DispatchTimerAccumulator, GpuSession } from "./runtime.ts";
+export {
+  OUTLINE_WGSL,
+  PALETTE_CYCLE_WGSL,
+  PALETTE_MAP_WGSL,
+  WORKGROUP_X,
+  WORKGROUP_Y,
+} from "./shaders.ts";
+export {
+  DEFAULT_WEBGPU_CONSTANTS,
+  GPU_SUPPORTED_NODE_TYPES,
+  VALID_RENDER_BACKENDS,
+} from "./types.ts";
+export type {
+  ActualRenderBackend,
+  GpuAdapterKind,
+  GpuAdapterSummary,
+  GpuNodeType,
+  GpuTimingBreakdown,
+  LoadedWebGpuRuntime,
+  MinimalGpu,
+  MinimalGpuAdapter,
+  MinimalGpuAdapterInfo,
+  MinimalGpuBindGroup,
+  MinimalGpuBuffer,
+  MinimalGpuCommandEncoder,
+  MinimalGpuCompilationInfo,
+  MinimalGpuCompilationMessage,
+  MinimalGpuComputePassEncoder,
+  MinimalGpuComputePipeline,
+  MinimalGpuDevice,
+  MinimalGpuDeviceLostInfo,
+  MinimalGpuError,
+  MinimalGpuQueue,
+  MinimalGpuShaderModule,
+  RenderBackend,
+  RenderBackendInfo,
+  WebGpuCapability,
+  WebGpuConstants,
+  WebGpuRuntimeLoader,
+} from "./types.ts";

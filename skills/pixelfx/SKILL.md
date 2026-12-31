@@ -62,6 +62,7 @@ Check preview images for clear silhouette, transparent background, smooth motion
   - **CLI**: `node src/cli.ts render work/my_effect.json --out output/my_effect`
   - Add `--engines godot4,unity6 --atlas-cols <n> --atlas-padding <px> --pivot <x,y> --loop <true|false>` for optional lossless multi-row engine atlas exports under `engine/` (see `engines/godot4/` and `engines/unity6/` adapters; default exports stay unchanged).
   - Pass optional `--workers <1..32>` (CLI `render`/`batch`) or `workers` (MCP `pixelfx_render`/`pixelfx_batch`) for optional `worker_threads` CPU parallelism (defaults to `1`; small renders below `131,072` pixels automatically stay serial, and static subgraphs are cached per renderer automatically).
+  - Pass optional `--backend <cpu|auto|webgpu>` (CLI `render`/`batch`) or `backend` (MCP `pixelfx_render`/`pixelfx_batch`) for optional WebGPU compute acceleration (defaults to `cpu`; first-batch WGSL shaders cover `paletteMap`, `paletteCycle`, and `outline` with byte-for-byte RGBA8 parity). `auto` falls back safely to CPU and reports `fallbackReason`; `webgpu` errors clearly when unavailable or when a recipe has no GPU-supported nodes. Check `describe`/`pixelfx_describe_node` `gpu.supported` live. Small sprites (`<=64×64`) are typically faster on CPU; WebGPU pays off on larger 256-color workloads (`256×256`).
 - **Batch manifest** (validates unique task IDs and output dirs; single-task errors do not erase successful tasks):
   - **MCP**: `pixelfx_batch`
   - **CLI**: `node src/cli.ts batch examples/batch_manifest.json`
