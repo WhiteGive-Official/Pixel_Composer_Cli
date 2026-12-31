@@ -13,6 +13,52 @@ const REPO_ROOT = path.resolve(MCP_DIR, "..");
 const SERVER_PATH = path.join(MCP_DIR, "src", "server.ts");
 const CLI_PATH = path.join(REPO_ROOT, "src", "cli.ts");
 
+test("MCP compact defaults, per-call opt-out, selective validation and file-only preview", async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelfx-mcp-compact-"));
+  const recipePath = "loop_pulse.json";
+  fs.copyFileSync(path.join(REPO_ROOT, "examples", recipePath), path.join(workDir, recipePath));
+  const client = new Client({ name: "pixelfx-compact-test", version: "0.1.0" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [SERVER_PATH, "--work-root", workDir, "--compact"],
+  });
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const res = await client.callTool({ name, arguments: { recipePath, ...args } });
+    const blocks = res.content as Array<{ type: string; text: string }>;
+    assert.equal(Boolean(res.isError), false, blocks[0]?.text);
+    assert.deepEqual(blocks.map(b => b.type), ["text"]);
+    return JSON.parse(blocks[0]!.text);
+  };
+  try {
+    await client.connect(transport);
+    const validation = await call("pixelfx_validate", { nodeIds: ["halo"] });
+    assert.equal(validation.palette, undefined);
+    assert.deepEqual(validation.nodes.map((n: { id: string }) => n.id), ["halo"]);
+    const full = await call("pixelfx_validate", { compact: false });
+    assert.ok(full.palette.length > 0);
+    const compact = await call("pixelfx_analyze", {});
+    assert.equal(compact.summary.sampledCount, 24);
+    assert.equal(compact.frames, undefined);
+    const missingPath = await client.callTool({
+      name: "pixelfx_preview", arguments: { recipePath, includeImage: false },
+    });
+    assert.equal(missingPath.isError, true);
+    const preview = await call("pixelfx_preview", {
+      includeImage: false, outPath: "preview.png", frames: [1, 5], scale: 1,
+    });
+    assert.deepEqual(preview.frames, [1, 5]);
+    assert.ok(fs.statSync(preview.file).size > 0);
+    const result = await call("pixelfx_render", {
+      outDir: "test", overrides: { nodeParams: { halo: { radius: 3 } } },
+    });
+    assert.equal(result.files.frames, undefined);
+    assert.ok(fs.existsSync(path.join(workDir, "output", result.files.preview)));
+  } finally {
+    await client.close();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
 test("MCP stdio server works from non-repo cwd, enforces roots, recovers after errors, and matches CLI PNG preview byte-for-byte", async () => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelfx-mcp-work-"));
   const outDir = path.join(workDir, "out");

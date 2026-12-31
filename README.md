@@ -24,6 +24,29 @@ npm install --omit=optional
 npm --prefix mcp install
 ```
 
+## Reduce tokens during revisions
+
+Keep one working recipe and read only the nodes involved in an edit. Append `--compact` to shorten JSON replies. Omit it for the original full response. Both modes write identical images and metadata.
+
+```bash
+# Create a working copy once
+node src/cli.ts preset-copy cloudscape --out output/work/sky.json
+
+# Look up IDs if needed, then read just the relevant nodes
+node src/cli.ts validate output/work/sky.json --nodes "*" --compact
+node src/cli.ts validate output/work/sky.json --nodes cloud_noise,cloud_bands --compact
+
+# After editing, check the loop if needed and export
+node src/cli.ts analyze output/work/sky.json --frames all --compact
+node src/cli.ts render output/work/sky.json --out output/sky --compact
+```
+
+- Preview, analysis and rendering already validate inputs. If you know the nodes, edit and render directly. Compact replies keep seam status and warnings, artifact paths and batch errors while omitting per-frame details. Use `tune --compact` for a patch and metrics.
+- Start the MCP server with `--compact` to enable it by default. Override per call with `compact: true` or `compact: false`. Reuse `recipePath` and pass `nodeIds: ["cloud_noise"]` or `["*"]` to `pixelfx_validate`. For a file-only preview pass both `outPath` and `includeImage: false` to `pixelfx_preview`.
+- If you installed a copy of the [pixelfx skill](skills/pixelfx/), refresh the whole directory. It now defaults to a short description of visible changes and the GIF link. Ask for parameters, file lists or reproduction commands when needed.
+
+**Measurement** With the 24-frame `presets/cloudscape.json`, combined JSON output for `list`, `describe fractalNoise`, `validate`, `preview`, `analyze` and `render` fell from 5,367 to 845 tokens (84.3% less). We counted stdout with `o200k_base`, using `--frames key --scale 1` for the preview at `output/compact-check/cloud/keys.png` and `output/compact-check/cloud` for the render. Total conversation cost also depends on the model, tool calls, images and replies.
+
 ## CLI Workflow
 
 All commands emit **exactly one JSON object** to `stdout` on success. On failure, commands exit non-zero, print nothing to `stdout`, and write a locatable reason to `stderr`. (Exception: `batch` partial failure exits non-zero **and** prints the parseable per-task JSON report to `stdout` plus a concise summary on `stderr`.)

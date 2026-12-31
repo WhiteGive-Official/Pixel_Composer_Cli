@@ -26,7 +26,21 @@ import {
 import type { RenderBackend, VariantSpec } from "./engine.ts";
 import type { EngineExportOptions, EngineTarget } from "./engine-export.ts";
 import { searchPresets } from "./presets.ts";
-import { getNodePalettes, getRecipeDimensions } from "./recipe.ts";
+import {
+  analysisResponse,
+  batchResponse,
+  catalogResponse,
+  nodeResponse,
+  paletteFileResponse,
+  paletteResponse,
+  palettesResponse,
+  presetIndex,
+  previewResponse,
+  renderResponse,
+  tuneResponse,
+  validationResponse,
+  variantsResponse,
+} from "./responses.ts";
 import { resolveSafeWritePath } from "./security.ts";
 
 class CliUsageError extends Error {
@@ -62,14 +76,14 @@ function parseFlags(
   argv: readonly string[],
   valueFlags: ReadonlySet<string>,
   boolFlags: ReadonlySet<string>,
-): { positionals: string[]; values: Map<string, string>; bools: Set<string> } {
+): { positionals: string[]; values: Map<string, string>; bools: Set<string>; compact: boolean } {
   const positionals: string[] = [];
   const values = new Map<string, string>();
   const bools = new Set<string>();
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === "-o") {
+    if (arg === "-o" && valueFlags.has("out")) {
       const next = argv[i + 1];
       if (!next || next.startsWith("-")) {
         throw new CliUsageError("Missing directory path after -o");
@@ -84,7 +98,7 @@ function parseFlags(
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const name = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
-      if (boolFlags.has(name)) {
+      if (name === "compact" || boolFlags.has(name)) {
         if (eq >= 0) {
           throw new CliUsageError(`Flag --${name} does not take a value`);
         }
@@ -117,7 +131,7 @@ function parseFlags(
     positionals.push(arg);
   }
 
-  return { positionals, values, bools };
+  return { positionals, values, bools, compact: bools.has("compact") };
 }
 
 function parseBoolOption(val: string | undefined, name: string): boolean | undefined {
@@ -130,11 +144,12 @@ function parseBoolOption(val: string | undefined, name: string): boolean | undef
 function parseRenderArgs(argv: readonly string[]): {
   readonly recipePath: string;
   readonly outDir: string;
+  readonly compact: boolean;
   readonly workers?: number;
   readonly backend?: RenderBackend;
   readonly engineExport?: EngineExportOptions;
 } {
-  const { positionals, values } = parseFlags(
+  const { positionals, values, compact } = parseFlags(
     argv,
     new Set(["out", "workers", "backend", "engines", "atlas-cols", "atlas-padding", "pivot", "loop", "anim-name", "ppu"]),
     new Set(),
@@ -176,6 +191,7 @@ function parseRenderArgs(argv: readonly string[]): {
     return {
       recipePath,
       outDir,
+      compact,
       ...(workers !== undefined ? { workers } : {}),
       ...(backend !== undefined ? { backend } : {}),
     };
@@ -204,6 +220,7 @@ function parseRenderArgs(argv: readonly string[]): {
   return {
     recipePath,
     outDir,
+    compact,
     ...(workers !== undefined ? { workers } : {}),
     ...(backend !== undefined ? { backend } : {}),
     engineExport: {
@@ -219,7 +236,7 @@ function parseRenderArgs(argv: readonly string[]): {
 }
 
 function handleList(argv: readonly string[]): void {
-  const { positionals, values } = parseFlags(argv, new Set(["query", "loop"]), new Set());
+  const { positionals, values, compact } = parseFlags(argv, new Set(["query", "loop"]), new Set());
   if (positionals.length > 0) {
     throw new CliUsageError(`Unexpected arguments for "list": ${positionals.join(" ")}`);
   }
@@ -229,14 +246,11 @@ function handleList(argv: readonly string[]): void {
     ...(query !== undefined ? { query } : {}),
     ...(loop !== undefined ? { loop } : {}),
   });
-  writeJson({
-    ok: true,
-    ...catalog,
-  });
+  writeJson(catalogResponse(catalog, compact));
 }
 
 function handlePresets(argv: readonly string[]): void {
-  const { positionals, values } = parseFlags(argv, new Set(["query", "loop"]), new Set());
+  const { positionals, values, compact } = parseFlags(argv, new Set(["query", "loop"]), new Set());
   if (positionals.length > 0) {
     throw new CliUsageError(`Unexpected arguments for "presets": ${positionals.join(" ")}`);
   }
@@ -249,7 +263,7 @@ function handlePresets(argv: readonly string[]): void {
   writeJson({
     ok: true,
     count: presets.length,
-    presets: presets.map((p) => ({
+    presets: compact ? presetIndex(presets) : presets.map((p) => ({
       name: p.name,
       path: p.path,
       loop: p.loop,
@@ -269,7 +283,7 @@ function parseOptionalIntFlag(val: string | undefined, name: string): number | u
 }
 
 function handlePalettes(argv: readonly string[]): void {
-  const { positionals, values } = parseFlags(
+  const { positionals, values, compact } = parseFlags(
     argv,
     new Set(["query", "min-colors", "max-colors"]),
     new Set(),
@@ -285,36 +299,15 @@ function handlePalettes(argv: readonly string[]): void {
     ...(minColors !== undefined ? { minColors } : {}),
     ...(maxColors !== undefined ? { maxColors } : {}),
   });
-  writeJson({
-    ok: true,
-    count: palettes.length,
-    palettes: palettes.map((p) => ({
-      id: p.id,
-      name: p.name,
-      colorCount: p.colors.length,
-      summary: p.summary,
-      tags: [...p.tags],
-      colors: [...p.colors],
-    })),
-  });
+  writeJson(palettesResponse(palettes, compact));
 }
 
 function handlePaletteGet(argv: readonly string[]): void {
-  if (argv.length !== 1 || !argv[0] || argv[0].startsWith("-")) {
-    throw new CliUsageError("Usage: node src/cli.ts palette-get <id>");
+  const { positionals, compact } = parseFlags(argv, new Set(), new Set());
+  if (positionals.length !== 1 || !positionals[0]) {
+    throw new CliUsageError("Usage: node src/cli.ts palette-get <id> [--compact]");
   }
-  const p = getBuiltinPalette(argv[0]);
-  writeJson({
-    ok: true,
-    palette: {
-      id: p.id,
-      name: p.name,
-      colorCount: p.colors.length,
-      summary: p.summary,
-      tags: [...p.tags],
-      colors: [...p.colors],
-    },
-  });
+  writeJson(paletteResponse(getBuiltinPalette(positionals[0]), compact));
 }
 
 function realpathFallback(filePath: string): string {
@@ -327,7 +320,7 @@ function realpathFallback(filePath: string): string {
 }
 
 function handlePaletteImport(argv: readonly string[]): void {
-  const { positionals, values, bools } = parseFlags(
+  const { positionals, values, bools, compact } = parseFlags(
     argv,
     new Set(["format", "max-colors", "out"]),
     new Set(["overwrite"]),
@@ -356,15 +349,11 @@ function handlePaletteImport(argv: readonly string[]): void {
     });
     savedFile = outPath.replace(/\\/g, "/");
   }
-  writeJson({
-    ok: true,
-    ...result,
-    ...(savedFile ? { file: savedFile } : {}),
-  });
+  writeJson(paletteFileResponse(result, savedFile, compact));
 }
 
 function handlePaletteExtract(argv: readonly string[]): void {
-  const { positionals, values, bools } = parseFlags(
+  const { positionals, values, bools, compact } = parseFlags(
     argv,
     new Set(["max-colors", "out"]),
     new Set(["overwrite"]),
@@ -388,65 +377,27 @@ function handlePaletteExtract(argv: readonly string[]): void {
     });
     savedFile = outPath.replace(/\\/g, "/");
   }
-  writeJson({
-    ok: true,
-    ...result,
-    ...(savedFile ? { file: savedFile } : {}),
-  });
+  writeJson(paletteFileResponse(result, savedFile, compact));
 }
 
 function handleDescribe(argv: readonly string[]): void {
-  if (argv.length !== 1 || !argv[0] || argv[0].startsWith("-")) {
-    throw new CliUsageError("Usage: node src/cli.ts describe <node-type>");
+  const { positionals, compact } = parseFlags(argv, new Set(), new Set());
+  if (positionals.length !== 1 || !positionals[0]) {
+    throw new CliUsageError("Usage: node src/cli.ts describe <node-type> [--compact]");
   }
-  const node = describeNodeType(argv[0]);
-  writeJson({
-    ok: true,
-    node,
-  });
+  writeJson(nodeResponse(describeNodeType(positionals[0]), compact));
 }
 
 function handleValidate(argv: readonly string[]): void {
-  if (argv.length !== 1 || !argv[0] || argv[0].startsWith("-")) {
-    throw new CliUsageError("Usage: node src/cli.ts validate <recipe.json>");
+  const { positionals, values, compact } = parseFlags(argv, new Set(["nodes"]), new Set());
+  const recipePath = positionals[0];
+  if (positionals.length !== 1 || !recipePath) {
+    throw new CliUsageError("Usage: node src/cli.ts validate <recipe.json> [--nodes id,id|*] [--compact]");
   }
-  const loaded = loadRawRecipeFile(argv[0], process.cwd());
-  const validated = validateRecipeValue(loaded.raw, argv[0], loaded.recipeDir);
-  const { recipe } = validated;
-
-  if (recipe.effect === "graph") {
-    const nodePalettes = getNodePalettes(recipe);
-    writeJson({
-      ok: true,
-      valid: true,
-      effect: recipe.effect,
-      ...(recipe.width === recipe.height ? { size: recipe.width } : {}),
-      width: recipe.width,
-      height: recipe.height,
-      frames: recipe.frames,
-      fps: recipe.fps,
-      seed: recipe.seed,
-      palette: recipe.palette,
-      ...(nodePalettes ? { nodePalettes } : {}),
-      nodeCount: recipe.nodes.length,
-      reachableNodeCount: validated.reachableNodeCount,
-      output: recipe.output,
-      assets: validated.assetPaths.length,
-    });
-    return;
-  }
-  writeJson({
-    ok: true,
-    valid: true,
-    effect: recipe.effect,
-    size: recipe.size,
-    width: recipe.size,
-    height: recipe.size,
-    frames: recipe.frames,
-    fps: recipe.fps,
-    seed: recipe.seed,
-    palette: recipe.palette,
-  });
+  const loaded = loadRawRecipeFile(recipePath, process.cwd());
+  const validated = validateRecipeValue(loaded.raw, recipePath, loaded.recipeDir);
+  const nodeIds = values.get("nodes")?.split(",").map(id => id.trim());
+  writeJson(validationResponse(validated, loaded.raw, compact, nodeIds));
 }
 
 async function handleRender(argv: readonly string[]): Promise<void> {
@@ -468,31 +419,7 @@ async function handleRender(argv: readonly string[]): Promise<void> {
         ...(args.engineExport ? { engineExport: args.engineExport } : {}),
       },
     );
-    const { recipe } = validated;
-    const { width, height } = getRecipeDimensions(recipe);
-    const nodePalettes = getNodePalettes(recipe);
-    writeJson({
-      ok: true,
-      effect: recipe.effect,
-      ...(width === height ? { size: width } : {}),
-      width,
-      height,
-      frames: recipe.frames,
-      fps: recipe.fps,
-      seed: recipe.seed,
-      palette: recipe.palette,
-      ...(nodePalettes ? { nodePalettes } : {}),
-      ...(args.workers !== undefined ? { workersUsed: exported.workersUsed } : {}),
-      ...(exported.backendInfo ? { backend: exported.backendInfo } : {}),
-      outDir: exported.outDir,
-      files: {
-        preview: exported.preview,
-        spritesheet: exported.spritesheet,
-        metadata: exported.metadata,
-        frames: exported.frames,
-      },
-      ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
-    });
+    writeJson(renderResponse(validated.recipe, exported, args.workers, args.compact));
   } finally {
     if (args.backend !== undefined && args.backend !== "cpu") {
       disposeSharedGpuSession();
@@ -520,7 +447,7 @@ function handlePresetCopy(argv: readonly string[]): void {
 }
 
 function handleVariants(argv: readonly string[]): void {
-  const { positionals, values, bools } = parseFlags(
+  const { positionals, values, bools, compact } = parseFlags(
     argv,
     new Set(["spec", "out"]),
     new Set(["overwrite"]),
@@ -562,15 +489,11 @@ function handleVariants(argv: readonly string[]): void {
       protectedFiles: [loaded.resolvedPath, realSpecPath, ...validated.assetPaths],
     },
   );
-  writeJson({
-    ok: true,
-    count: variants.length,
-    variants,
-  });
+  writeJson(variantsResponse(variants, compact));
 }
 
 function handlePreview(argv: readonly string[]): void {
-  const { positionals, values, bools } = parseFlags(
+  const { positionals, values, bools, compact } = parseFlags(
     argv,
     new Set(["out", "frames", "scale", "layout", "bg"]),
     new Set(["overwrite"]),
@@ -615,20 +538,11 @@ function handlePreview(argv: readonly string[]): void {
   fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
   fs.writeFileSync(resolvedOut, preview.png);
 
-  writeJson({
-    ok: true,
-    file: outPath.replace(/\\/g, "/"),
-    width: preview.width,
-    height: preview.height,
-    scale: preview.scale,
-    layout: preview.layout,
-    background: preview.background,
-    frames: preview.frames,
-  });
+  writeJson(previewResponse(preview, outPath.replace(/\\/g, "/"), compact));
 }
 
 function handleAnalyze(argv: readonly string[]): void {
-  const { positionals, values } = parseFlags(argv, new Set(["frames"]), new Set());
+  const { positionals, values, compact } = parseFlags(argv, new Set(["frames"]), new Set());
   const recipePath = positionals[0];
   if (!recipePath || positionals.length !== 1) {
     throw new CliUsageError("Usage: node src/cli.ts analyze <recipe.json> [--frames all|key|0,3,6]");
@@ -636,11 +550,11 @@ function handleAnalyze(argv: readonly string[]): void {
   const loaded = loadRawRecipeFile(recipePath, process.cwd());
   const validated = validateRecipeValue(loaded.raw, recipePath, loaded.recipeDir);
   const report = analyzeRecipe(validated.recipe, validated.assets, values.get("frames"));
-  writeJson({ ok: true, ...report });
+  writeJson(analysisResponse(report, compact));
 }
 
 function handleTune(argv: readonly string[]): void {
-  const { positionals, values, bools } = parseFlags(
+  const { positionals, values, bools, compact } = parseFlags(
     argv,
     new Set(["node", "param", "target", "frames", "steps", "out"]),
     new Set(["overwrite"]),
@@ -690,15 +604,11 @@ function handleTune(argv: readonly string[]): void {
     savedFile = outPath.replace(/\\/g, "/");
   }
 
-  writeJson({
-    ok: true,
-    ...result,
-    ...(savedFile ? { file: savedFile } : {}),
-  });
+  writeJson(tuneResponse(result, savedFile, compact));
 }
 
 async function handleBatch(argv: readonly string[]): Promise<void> {
-  const { positionals, values } = parseFlags(argv, new Set(["workers", "backend"]), new Set());
+  const { positionals, values, compact } = parseFlags(argv, new Set(["workers", "backend"]), new Set());
   const manifestArg = positionals[0];
   if (positionals.length !== 1 || !manifestArg) {
     throw new CliUsageError(
@@ -721,20 +631,7 @@ async function handleBatch(argv: readonly string[]): Promise<void> {
       ...(workers !== undefined ? { workers } : {}),
       ...(backend !== undefined ? { backend } : {}),
     });
-    const output =
-      workers !== undefined || backend !== undefined
-        ? {
-            ...report,
-            ...(backend !== undefined ? { requestedBackend: backend } : {}),
-          }
-        : {
-            ok: report.ok,
-            total: report.total,
-            succeeded: report.succeeded,
-            failed: report.failed,
-            results: report.results,
-          };
-    writeJson(output);
+    writeJson(batchResponse(report, workers, backend, compact));
     if (!report.ok) {
       process.stderr.write(
         `Batch finished with ${report.failed} failed task(s) out of ${report.total}\n`,

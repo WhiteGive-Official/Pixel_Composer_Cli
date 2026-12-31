@@ -24,6 +24,29 @@ npm install --omit=optional
 npm --prefix mcp install
 ```
 
+## 多轮改图时节省 token
+
+让助手复用同一个工作配方，按需读取节点，每次只改反馈涉及的部分。CLI 命令末尾加 `--compact` 即可缩短返回的 JSON。省略该参数仍返回完整数据。两种模式写入的图片和元数据相同。
+
+```bash
+# 第一次从预设创建工作副本
+node src/cli.ts preset-copy cloudscape --out output/work/sky.json
+
+# 忘记节点名时查索引，已知名称时直接读取相关节点
+node src/cli.ts validate output/work/sky.json --nodes "*" --compact
+node src/cli.ts validate output/work/sky.json --nodes cloud_noise,cloud_bands --compact
+
+# 修改工作副本后按需检查循环，再导出
+node src/cli.ts analyze output/work/sky.json --frames all --compact
+node src/cli.ts render output/work/sky.json --out output/sky --compact
+```
+
+- `preview`、`analyze` 和 `render` 自带校验。已知节点时可直接编辑并渲染。精简模式保留循环状态和警告、成品路径及批处理错误，省去逐帧明细。调参用 `tune --compact` 获取改动和指标。
+- MCP 启动参数加 `--compact` 可默认启用。单次调用传 `compact: true` 或 `compact: false` 切换。用 `recipePath` 复用配方，`pixelfx_validate` 可传 `nodeIds: ["cloud_noise"]` 或 `["*"]`。只需保存预览图时，给 `pixelfx_preview` 同时传 `outPath` 和 `includeImage: false`。
+- 已经复制过 [pixelfx 技能](skills/pixelfx/) 的用户请更新整个技能目录。新版默认简短说明画面变化并附 GIF，按需再给参数、文件清单或复现命令。
+
+**实测**　用 24 帧的 `presets/cloudscape.json` 对比 `list`、`describe fractalNoise`、`validate`、`preview`、`analyze` 和 `render`，六次 JSON 输出合计从 5,367 降至 845 token（减少 84.3%）。采用 `o200k_base` 分词，预览选 `--frames key --scale 1`，输出到 `output/compact-check/cloud/keys.png`，渲染目录为 `output/compact-check/cloud`。仅统计标准输出，实际对话开销还取决于模型、工具调用、图片和回复。
+
 ## CLI 工作流
 
 所有命令执行成功时，均向 `stdout` 输出**且仅输出一个 JSON 对象**。执行失败时，返回非零退出码，`stdout` 保持为空，并向 `stderr` 输出可定位的错误原因。（例外：`batch` 部分失败时会返回非零退出码，**同时**在 `stdout` 输出可解析的逐项 JSON 报告，并在 `stderr` 输出简要汇总。）
