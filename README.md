@@ -52,6 +52,9 @@ node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --
 # Full render (frames/*.png, spritesheet.png, preview.gif, metadata.json)
 node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
 
+# Optional Godot 4 & Unity 6 multi-row atlas export (default render unchanged)
+node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --pivot 0.5,0.5 --loop false --anim-name hit_spark
+
 # Batch render manifest (preflights unique IDs & outDirs; partial failure preserves successes)
 node src/cli.ts batch examples/batch_manifest.json
 
@@ -148,6 +151,7 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 | [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | spec | — | Clear sky vs sunset palette-only swap for `cloudscape` |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | manifest | — | Batch manifest rendering two fire variants + sword glow |
 | [`examples/p43_batch_manifest.json`](examples/p43_batch_manifest.json) | manifest | — | P4.3 batch manifest rendering scenes, ripples, and foreground VFX |
+| [`examples/p44_engine_batch_manifest.json`](examples/p44_engine_batch_manifest.json) | manifest | — | P4.4 batch manifest exporting portrait loop & one-shot VFX with `engineExport` for Godot 4 & Unity 6 |
 
 ## Built-in Node Library (21 Nodes)
 
@@ -173,6 +177,15 @@ Keep these three concepts distinct when checking animations:
 - **Time phase (`loop: true`)**: wraps parameter interpolation modulo `frames` so motion stays continuous across frame `0`.
 - **Loop seam perception (`analyze` / `pixelfx_analyze` `loopSeam`)**: when all frames are analyzed in chronological order (`0..N-1`, `N >= 2`), compares visible pixel change from frame `N-1 -> 0` against normal adjacent median and P95 (ignoring hidden RGB under `alpha = 0`, counting `alpha` changes, and separating `static`, `empty`, and `insufficient_data`). This flags jump risks only — **pixel-identical endpoints are NOT a pass criterion** and can look like a brief pause in continuous motion.
 - **GIF playback count**: `preview.gif` is written with infinite loop playback (`loop: 0`), which only tells viewers to repeat the file and does not make a jumping animation seamless.
+
+## Game Engine Export (Godot 4 & Unity 6)
+
+Engine export is **opt-in** via CLI (`--engines godot4,unity6`), MCP (`pixelfx_render` `engines`), or batch task (`engineExport`), leaving default exports unchanged and keeping core CLI dependencies engine-free.
+
+- Shared lossless RGBA8 grid atlas and versioned manifest (`schemaVersion: 1`, `origin: "top-left"`): `engine/atlas.png` and `engine/atlas.json` (with transparent `padding`, `columns`, `rows`, `fps`, `frameDurationMs`, `loop`, normalized `pivot`, and relative texture path). Atlas budget limit: `4096 px` per side / `4,194,304` total pixels.
+- **Godot 4** ([`engines/godot4/`](engines/godot4/README.md)): exports `engine/godot4/sprite_frames.json` and starter `sprite_frames.tres`, plus reusable `pixelfx_loader.gd` / `pixelfx_player.gd` (`AtlasTexture`, `SpriteFrames`, `TEXTURE_FILTER_NEAREST`, `Lossless`, `centered = false`, top-left `offset`).
+- **Unity 6** ([`engines/unity6/`](engines/unity6/README.md)): exports `engine/unity6/unity6_meta.json` (bottom-left Y-flipped `rect` and `pivot`), plus reusable `PixelFxAtlasImporter.cs` / `PixelFxPlayer.cs` (`Sprite.Create`, `FilterMode.Point`, `Uncompressed`, `alphaIsTransparency`, `mipmapEnabled = false`).
+- **Verification boundary**: atlas pixel round-trip slicing (asymmetric rects, non-center pivots, padded multi-row incomplete final rows), coordinate/pivot math, timing, loop/one-shot semantics, and CLI/MCP/batch protections are tested in Node.js; no local Godot 4 or Unity 6 editor runtime was available for live editor import testing.
 
 ## Output Format Limits
 

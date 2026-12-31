@@ -1,6 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { decodePngFile } from "./assets.ts";
+import {
+  computeGridAtlasLayout,
+  exportEngineArtifacts,
+  listEngineExportPaths,
+  normalizeEngineExportOptions,
+} from "./engine-export.ts";
+import type { EngineExportOptions, EngineExportResult, EngineTarget } from "./engine-export.ts";
 import { exportArtifacts } from "./export.ts";
 import type { ExportResult } from "./export.ts";
 import { analyzeFrames, autoTuneRecipe, renderPreview } from "./inspect.ts";
@@ -8,7 +15,7 @@ import type { AnalysisReport, PreviewResult, TuneOptions, TuneResult } from "./i
 import type { DecodedAsset } from "./nodes/index.ts";
 import { describeNode, getNodeSpec, listNodeTypes } from "./nodes/index.ts";
 import { getPresetMeta, loadRawPreset, searchPresets } from "./presets.ts";
-import { RecipeValidationError, getCompiledGraph, parseRecipe } from "./recipe.ts";
+import { RecipeValidationError, getCompiledGraph, getRecipeDimensions, parseRecipe } from "./recipe.ts";
 import type { GraphRecipe, Recipe } from "./recipe.ts";
 import { renderFrames } from "./render.ts";
 import {
@@ -61,6 +68,7 @@ export interface BatchTaskSpec {
   readonly outDir: string;
   readonly overrides?: RecipeOverrides;
   readonly overwrite?: boolean;
+  readonly engineExport?: EngineExportOptions;
 }
 
 export interface BatchTaskResult {
@@ -73,6 +81,7 @@ export interface BatchTaskResult {
     readonly metadata: string;
     readonly frames: readonly string[];
   };
+  readonly engineExport?: EngineExportResult;
   readonly error?: string;
 }
 
@@ -274,22 +283,30 @@ export function validateRecipeValue(
   return { recipe, assets, assetPaths };
 }
 
+function safeRealpath(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+function isDanglingSymlink(targetPath: string): boolean {
+  try {
+    return fs.lstatSync(targetPath).isSymbolicLink() && !fs.existsSync(targetPath);
+  } catch {
+    return false;
+  }
+}
+
 function assertOutputDoesNotClobberInputs(
-  outDirResolved: string,
+  candidateFiles: readonly string[],
   protectedFiles: readonly string[],
-  recipe: Recipe,
 ): void {
-  const protectedSet = new Set(protectedFiles.map(normPath));
-  const candidateFiles = [
-    path.join(outDirResolved, "preview.gif"),
-    path.join(outDirResolved, "spritesheet.png"),
-    path.join(outDirResolved, "metadata.json"),
-  ];
-  const digits = Math.max(2, String(Math.max(0, recipe.frames - 1)).length);
-  for (let i = 0; i < recipe.frames; i++) {
-    candidateFiles.push(
-      path.join(outDirResolved, "frames", `${String(i).padStart(digits, "0")}.png`),
-    );
+  const protectedSet = new Set<string>();
+  for (const inputFile of protectedFiles) {
+    protectedSet.add(normPath(inputFile));
+    protectedSet.add(normPath(safeRealpath(inputFile)));
   }
   for (const file of candidateFiles) {
     if (protectedSet.has(normPath(file))) {
@@ -300,7 +317,7 @@ function assertOutputDoesNotClobberInputs(
   }
 }
 
-function assertNoExistingArtifacts(outDirResolved: string, recipe: Recipe): void {
+function listCoreArtifactPaths(outDirResolved: string, recipe: Recipe): string[] {
   const candidateFiles = [
     path.join(outDirResolved, "preview.gif"),
     path.join(outDirResolved, "spritesheet.png"),
@@ -312,6 +329,10 @@ function assertNoExistingArtifacts(outDirResolved: string, recipe: Recipe): void
       path.join(outDirResolved, "frames", `${String(i).padStart(digits, "0")}.png`),
     );
   }
+  return candidateFiles;
+}
+
+function assertNoExistingArtifacts(candidateFiles: readonly string[]): void {
   for (const file of candidateFiles) {
     if (fs.existsSync(file)) {
       throw new Error(
@@ -319,6 +340,72 @@ function assertNoExistingArtifacts(outDirResolved: string, recipe: Recipe): void
       );
     }
   }
+}
+
+function preflightOutputPaths(
+  resolvedOut: string,
+  displayOutDir: string,
+  recipe: Recipe,
+  engineTargets: readonly EngineTarget[] | undefined,
+  outRoot?: string,
+): string[] {
+  const dirs = [resolvedOut, path.join(resolvedOut, "frames")];
+  if (engineTargets) {
+    dirs.push(path.join(resolvedOut, "engine"));
+    if (engineTargets.includes("godot4")) {
+      dirs.push(path.join(resolvedOut, "engine", "godot4"));
+    }
+    if (engineTargets.includes("unity6")) {
+      dirs.push(path.join(resolvedOut, "engine", "unity6"));
+    }
+  }
+
+  for (const dir of dirs) {
+    if (isDanglingSymlink(dir)) {
+      throw new PathBoundaryError(
+        `Output directory path "${dir}" is a broken symbolic link`,
+      );
+    }
+    const realDir = resolveSafeWritePath(dir, resolvedOut, outRoot);
+    if (!isPathInside(realDir, resolvedOut)) {
+      throw new PathBoundaryError(
+        `Output directory path "${dir}" resolves outside output directory`,
+      );
+    }
+    if (fs.existsSync(realDir) && !fs.statSync(realDir).isDirectory()) {
+      throw new Error(
+        `Failed to write output artifacts to "${displayOutDir}": output directory path "${dir}" is occupied by a non-directory entry`,
+      );
+    }
+  }
+
+  const coreCandidates = listCoreArtifactPaths(resolvedOut, recipe);
+  const engineCandidates = engineTargets
+    ? listEngineExportPaths(resolvedOut, engineTargets)
+    : [];
+  const resolvedCandidates: string[] = [];
+
+  for (const file of [...coreCandidates, ...engineCandidates]) {
+    if (isDanglingSymlink(file)) {
+      throw new PathBoundaryError(
+        `Output file path "${file}" is a broken symbolic link`,
+      );
+    }
+    const realFile = resolveSafeWritePath(file, resolvedOut, outRoot);
+    if (!isPathInside(realFile, resolvedOut)) {
+      throw new PathBoundaryError(
+        `Output file path "${file}" resolves outside output directory`,
+      );
+    }
+    if (fs.existsSync(realFile) && fs.statSync(realFile).isDirectory()) {
+      throw new Error(
+        `Failed to write output artifacts to "${displayOutDir}": output file path "${file}" is occupied by a directory`,
+      );
+    }
+    resolvedCandidates.push(realFile);
+  }
+
+  return resolvedCandidates;
 }
 
 export function renderValidatedToDir(
@@ -330,20 +417,56 @@ export function renderValidatedToDir(
     readonly outRoot?: string;
     readonly protectedFiles?: readonly string[];
     readonly allowOverwrite?: boolean;
+    readonly engineExport?: EngineExportOptions;
   },
-): ExportResult {
+): ExportResult & { readonly engineExport?: EngineExportResult } {
   const resolvedOut = resolveSafeWritePath(outDir, baseDir, options?.outRoot);
+  const hasEngineExport =
+    options !== undefined &&
+    Object.hasOwn(options, "engineExport") &&
+    options.engineExport !== undefined;
+  const normEngine = hasEngineExport
+    ? normalizeEngineExportOptions(options.engineExport!, recipe.frames)
+    : undefined;
+  if (normEngine) {
+    const { width: frameW, height: frameH } = getRecipeDimensions(recipe);
+    computeGridAtlasLayout(recipe.frames, frameW, frameH, {
+      ...(normEngine.columns !== undefined ? { columns: normEngine.columns } : {}),
+      padding: normEngine.padding,
+    });
+  }
+
+  const resolvedCandidates = preflightOutputPaths(
+    resolvedOut,
+    outDir,
+    recipe,
+    normEngine?.targets,
+    options?.outRoot,
+  );
+
   if (options?.protectedFiles && options.protectedFiles.length > 0) {
-    assertOutputDoesNotClobberInputs(resolvedOut, options.protectedFiles, recipe);
+    assertOutputDoesNotClobberInputs(
+      resolvedCandidates,
+      options.protectedFiles,
+    );
   }
   if (options?.allowOverwrite === false) {
-    assertNoExistingArtifacts(resolvedOut, recipe);
+    assertNoExistingArtifacts(resolvedCandidates);
   }
 
   const frameBuffers = renderFrames(recipe, assets);
   try {
     const exported = exportArtifacts(recipe, frameBuffers, resolvedOut);
     const displayDir = outDir.replace(/\\/g, "/");
+    const engineResult = hasEngineExport
+      ? exportEngineArtifacts(
+          recipe,
+          frameBuffers,
+          resolvedOut,
+          displayDir,
+          options.engineExport!,
+        )
+      : undefined;
     return {
       outDir: displayDir,
       preview: path.posix.join(displayDir, "preview.gif"),
@@ -352,6 +475,7 @@ export function renderValidatedToDir(
       frames: exported.frames.map((f) =>
         path.posix.join(displayDir, "frames", path.basename(f)),
       ),
+      ...(engineResult ? { engineExport: engineResult } : {}),
     };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
@@ -623,7 +747,7 @@ export function runBatchManifest(
       throw new Error(`tasks[${i}].outDir (id "${id}") must be a non-empty string`);
     }
     for (const key of Object.keys(rawTask)) {
-      if (!["id", "recipe", "outDir", "overrides", "overwrite"].includes(key)) {
+      if (!["id", "recipe", "outDir", "overrides", "overwrite", "engineExport"].includes(key)) {
         throw new Error(`Unknown field tasks[${i}].${key} (id "${id}")`);
       }
     }
@@ -654,6 +778,9 @@ export function runBatchManifest(
         ? { overrides: rawTask.overrides as RecipeOverrides }
         : {}),
       ...(rawTask.overwrite === true ? { overwrite: true } : {}),
+      ...(Object.hasOwn(rawTask, "engineExport") && rawTask.engineExport !== undefined
+        ? { engineExport: rawTask.engineExport as EngineExportOptions }
+        : {}),
     });
   }
 
@@ -725,6 +852,9 @@ export function runBatchManifest(
           ...(opts?.outRoot !== undefined ? { outRoot: opts.outRoot } : {}),
           protectedFiles: protectedList,
           allowOverwrite: task.overwrite === true,
+          ...(Object.hasOwn(task, "engineExport") && task.engineExport !== undefined
+            ? { engineExport: task.engineExport }
+            : {}),
         },
       );
       succeeded++;
@@ -738,6 +868,7 @@ export function runBatchManifest(
           metadata: exported.metadata,
           frames: exported.frames,
         },
+        ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
       });
     } catch (err) {
       failed++;

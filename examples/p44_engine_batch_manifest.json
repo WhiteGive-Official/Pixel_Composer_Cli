@@ -1,0 +1,34 @@
+{
+  "tasks": [
+    {
+      "id": "portrait-drift-loop",
+      "recipe": "./portrait_drift.json",
+      "outDir": "../output/p4/p44_batch/portrait_drift",
+      "overwrite": true,
+      "engineExport": {
+        "targets": ["godot4", "unity6"],
+        "columns": 5,
+        "padding": 2,
+        "pivot": { "x": 0.25, "y": 0.75 },
+        "loop": true,
+        "animationName": "portrait_drift",
+        "pixelsPerUnit": 16
+      }
+    },
+    {
+      "id": "hit-spark-oneshot",
+      "recipe": "../presets/hit_spark.json",
+      "outDir": "../output/p4/p44_batch/hit_spark",
+      "overwrite": true,
+      "engineExport": {
+        "targets": ["godot4", "unity6"],
+        "columns": 4,
+        "padding": 2,
+        "pivot": { "x": 0.5, "y": 0.5 },
+        "loop": false,
+        "animationName": "hit_spark",
+        "pixelsPerUnit": 16
+      }
+    }
+  ]
+}

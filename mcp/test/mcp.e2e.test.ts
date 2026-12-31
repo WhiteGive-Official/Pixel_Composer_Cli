@@ -219,6 +219,104 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
     assert.equal(fs.existsSync(path.join(outDir, "sword_out/spritesheet.png")), true);
     assert.equal(fs.existsSync(path.join(outDir, "sword_out/preview.gif")), true);
 
+    // 4b. Optional Godot 4 & Unity 6 engine atlas export via MCP pixelfx_render
+    const engRenderRes = await client.callTool({
+      name: "pixelfx_render",
+      arguments: {
+        recipePath: "portrait_drift.json",
+        outDir: "portrait_eng",
+        engines: ["godot4", "unity6"],
+        atlasColumns: 5,
+        atlasPadding: 2,
+        pivot: { x: 0.25, y: 0.75 },
+        loop: true,
+        animationName: "portrait_drift",
+        pixelsPerUnit: 16,
+      },
+    });
+    assert.equal(Boolean(engRenderRes.isError), false, JSON.stringify(engRenderRes.content));
+    assert.equal(fs.existsSync(path.join(outDir, "portrait_eng/engine/atlas.png")), true);
+    assert.equal(fs.existsSync(path.join(outDir, "portrait_eng/engine/atlas.json")), true);
+    assert.equal(fs.existsSync(path.join(outDir, "portrait_eng/engine/godot4/sprite_frames.tres")), true);
+    const uMeta = JSON.parse(
+      fs.readFileSync(path.join(outDir, "portrait_eng/engine/unity6/unity6_meta.json"), "utf8"),
+    ) as { origin: string; loop: boolean; pivot: { x: number; y: number } };
+    assert.equal(uMeta.origin, "bottom-left");
+    assert.equal(uMeta.loop, true);
+    assert.deepEqual(uMeta.pivot, { x: 0.25, y: 0.25 });
+
+    // Cross-entry parity: real MCP engine export must match CLI byte-for-byte on atlas.png and atlas.json!
+    const cliEngDir = path.join(outDir, "portrait_eng_cli");
+    const cliEngRes = spawnSync(
+      process.execPath,
+      [
+        CLI_PATH,
+        "render",
+        path.join(workDir, "portrait_drift.json"),
+        "--out",
+        cliEngDir,
+        "--engines",
+        "godot4,unity6",
+        "--atlas-cols",
+        "5",
+        "--atlas-padding",
+        "2",
+        "--pivot",
+        "0.25,0.75",
+        "--loop",
+        "true",
+        "--anim-name",
+        "portrait_drift",
+        "--ppu",
+        "16",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(cliEngRes.status, 0, cliEngRes.stderr);
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "portrait_eng/engine/atlas.png")).equals(
+        fs.readFileSync(path.join(cliEngDir, "engine/atlas.png")),
+      ),
+      true,
+      "MCP and CLI atlas.png must match byte-for-byte",
+    );
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "portrait_eng/engine/atlas.json"), "utf8"),
+      fs.readFileSync(path.join(cliEngDir, "engine/atlas.json"), "utf8"),
+      "MCP and CLI atlas.json must match identically",
+    );
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "portrait_eng/engine/godot4/sprite_frames.json"), "utf8"),
+      fs.readFileSync(path.join(cliEngDir, "engine/godot4/sprite_frames.json"), "utf8"),
+      "MCP and CLI godot4/sprite_frames.json must match identically",
+    );
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "portrait_eng/engine/godot4/sprite_frames.tres"), "utf8"),
+      fs.readFileSync(path.join(cliEngDir, "engine/godot4/sprite_frames.tres"), "utf8"),
+      "MCP and CLI godot4/sprite_frames.tres must match identically",
+    );
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "portrait_eng/engine/unity6/unity6_meta.json"), "utf8"),
+      fs.readFileSync(path.join(cliEngDir, "engine/unity6/unity6_meta.json"), "utf8"),
+      "MCP and CLI unity6/unity6_meta.json must match identically",
+    );
+
+    // Engine extras without `engines` must fail cleanly
+    const badEngRes = await client.callTool({
+      name: "pixelfx_render",
+      arguments: {
+        recipePath: "portrait_drift.json",
+        outDir: "should_not_exist_eng",
+        atlasColumns: 4,
+      },
+    });
+    assert.equal(badEngRes.isError, true);
+    assert.match(
+      (badEngRes.content as Array<{ type: string; text: string }>)[0]!.text,
+      /require "engines"/,
+    );
+    assert.equal(fs.existsSync(path.join(outDir, "should_not_exist_eng")), false);
+
     // 5. Inline batch resolves relative outDir against outRoot even when outRoot != workRoot
     const batchRes = await client.callTool({
       name: "pixelfx_batch",

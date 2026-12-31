@@ -56,8 +56,9 @@ Check preview images for clear silhouette, transparent background, smooth motion
   - **MCP**: `pixelfx_variants`
   - **CLI**: `node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --out output/variants`
 - **Full render** (writes `frames/*.png`, `spritesheet.png`, `preview.gif`, `metadata.json` without clearing unrelated files):
-  - **MCP**: `pixelfx_render`
+  - **MCP**: `pixelfx_render` (optionally pass `engines: ["godot4", "unity6"]`, `atlasColumns`, `atlasPadding`, `pivot`, `loop`, `animationName`)
   - **CLI**: `node src/cli.ts render work/my_effect.json --out output/my_effect`
+  - Add `--engines godot4,unity6 --atlas-cols <n> --atlas-padding <px> --pivot <x,y> --loop <true|false>` for optional lossless multi-row engine atlas exports under `engine/` (see `engines/godot4/` and `engines/unity6/` adapters; default exports stay unchanged).
 - **Batch manifest** (validates unique task IDs and output dirs; single-task errors do not erase successful tasks):
   - **MCP**: `pixelfx_batch`
   - **CLI**: `node src/cli.ts batch examples/batch_manifest.json`

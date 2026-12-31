@@ -16,6 +16,7 @@ import {
   validateRecipeValue,
 } from "./engine.ts";
 import type { VariantSpec } from "./engine.ts";
+import type { EngineExportOptions, EngineTarget } from "./engine-export.ts";
 import { searchPresets } from "./presets.ts";
 import { getRecipeDimensions } from "./recipe.ts";
 import { resolveSafeWritePath } from "./security.ts";
@@ -117,8 +118,13 @@ function parseBoolOption(val: string | undefined, name: string): boolean | undef
 function parseRenderArgs(argv: readonly string[]): {
   readonly recipePath: string;
   readonly outDir: string;
+  readonly engineExport?: EngineExportOptions;
 } {
-  const { positionals, values } = parseFlags(argv, new Set(["out"]), new Set());
+  const { positionals, values } = parseFlags(
+    argv,
+    new Set(["out", "engines", "atlas-cols", "atlas-padding", "pivot", "loop", "anim-name", "ppu"]),
+    new Set(),
+  );
   if (positionals.length > 1) {
     throw new CliUsageError(`Unexpected positional argument "${positionals[1]}"`);
   }
@@ -134,7 +140,57 @@ function parseRenderArgs(argv: readonly string[]): {
       "Missing --out <dir> option. Usage: npm run --silent render -- <recipe.json> --out <dir>",
     );
   }
-  return { recipePath, outDir };
+
+  const enginesRaw = values.get("engines");
+  const hasEngineExtras =
+    values.has("atlas-cols") ||
+    values.has("atlas-padding") ||
+    values.has("pivot") ||
+    values.has("loop") ||
+    values.has("anim-name") ||
+    values.has("ppu");
+  if (!enginesRaw && hasEngineExtras) {
+    throw new CliUsageError(
+      "Atlas/engine flags (--atlas-cols, --atlas-padding, --pivot, --loop, --anim-name, --ppu) require --engines godot4|unity6|godot4,unity6",
+    );
+  }
+  if (!enginesRaw) {
+    return { recipePath, outDir };
+  }
+
+  const targets = enginesRaw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean) as EngineTarget[];
+  const colsRaw = values.get("atlas-cols");
+  const padRaw = values.get("atlas-padding");
+  const pivotRaw = values.get("pivot");
+  const loopRaw = parseBoolOption(values.get("loop"), "loop");
+  const animName = values.get("anim-name");
+  const ppuRaw = values.get("ppu");
+
+  let pivot: { x: number; y: number } | undefined;
+  if (pivotRaw !== undefined) {
+    const parts = pivotRaw.split(",").map((s) => s.trim());
+    if (parts.length !== 2 || parts[0] === "" || parts[1] === "") {
+      throw new CliUsageError(`Invalid --pivot "${pivotRaw}" (expected "x,y" in 0..1)`);
+    }
+    pivot = { x: Number(parts[0]), y: Number(parts[1]) };
+  }
+
+  return {
+    recipePath,
+    outDir,
+    engineExport: {
+      targets,
+      ...(colsRaw !== undefined ? { columns: Number(colsRaw) } : {}),
+      ...(padRaw !== undefined ? { padding: Number(padRaw) } : {}),
+      ...(pivot !== undefined ? { pivot } : {}),
+      ...(loopRaw !== undefined ? { loop: loopRaw } : {}),
+      ...(animName !== undefined ? { animationName: animName } : {}),
+      ...(ppuRaw !== undefined ? { pixelsPerUnit: Number(ppuRaw) } : {}),
+    },
+  };
 }
 
 function handleList(argv: readonly string[]): void {
@@ -242,6 +298,7 @@ function handleRender(argv: readonly string[]): void {
     {
       protectedFiles: [loaded.resolvedPath, ...validated.assetPaths],
       allowOverwrite: true,
+      ...(args.engineExport ? { engineExport: args.engineExport } : {}),
     },
   );
   const { recipe } = validated;
@@ -263,6 +320,7 @@ function handleRender(argv: readonly string[]): void {
       metadata: exported.metadata,
       frames: exported.frames,
     },
+    ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
   });
 }
 

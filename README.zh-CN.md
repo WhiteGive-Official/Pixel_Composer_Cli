@@ -52,6 +52,9 @@ node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --
 # 完整渲染输出（frames/*.png、spritesheet.png、preview.gif、metadata.json）
 node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
 
+# 可选：额外导出 Godot 4 与 Unity 6 多行精灵图集（不影响默认导出）
+node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --pivot 0.5,0.5 --loop false --anim-name hit_spark
+
 # 批量渲染清单（预检唯一 ID 与输出目录；单项失败不影响其余成功结果）
 node src/cli.ts batch examples/batch_manifest.json
 
@@ -148,6 +151,7 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | 变体清单 | — | `cloudscape` 晴空与晚霞纯换色变体（形状与节奏完全一致） |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | 批量清单 | — | 批量渲染两份火焰变体与水晶剑光晕示例 |
 | [`examples/p43_batch_manifest.json`](examples/p43_batch_manifest.json) | 批量清单 | — | P4.3 批量渲染云海晚霞、水面涟漪、竖幅星云、治疗光点与命中火花 |
+| [`examples/p44_engine_batch_manifest.json`](examples/p44_engine_batch_manifest.json) | 批量清单 | — | P4.4 含 `engineExport` 选项的批量导出示例（竖幅循环与单次火花，同时导出 Godot 4 与 Unity 6） |
 
 ## 内置节点库（共 21 种）
 
@@ -173,6 +177,15 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 - **时间相位（`loop: true`）**：按 `frames` 对关键帧参数做周期插值，让运动状态跨过第 `0` 帧时保持连续。
 - **循环接缝观感（`analyze` / `pixelfx_analyze` 的 `loopSeam`）**：仅当全部帧按时序（`0..N-1` 且 `N >= 2`）分析时，对比末帧到首帧与正常相邻帧的可见变化比例（中位数与 P95）及差异强度（忽略 `alpha = 0` 下的隐藏 RGB，计入 `alpha` 变化，并区分 `static`、`empty` 与 `insufficient_data`）。诊断仅提示突跳风险，**不把首尾像素完全相同作为通过判据**——连续运动中首尾相同反而可能产生短暂“停顿感”。
 - **GIF 播放次数**：`preview.gif` 写入无限循环标记（`loop: 0`），仅指示播放器重复播放文件，并不代表动画自身过渡无缝。
+
+## 游戏引擎适配导出（Godot 4 与 Unity 6）
+
+引擎导出为**显式可选**功能，通过 CLI（`--engines godot4,unity6`）、MCP（`pixelfx_render` 的 `engines` 参数）或批量任务（`engineExport`）触发，默认旧导出路径和格式保持不变，基础 CLI 不依赖任何引擎包。
+
+- 共用无损 RGBA8 多行网格图集与带版本可移植清单（`schemaVersion: 1`，左上角像素原点）：`engine/atlas.png` 与 `engine/atlas.json`（含透明 `padding`、`columns`、`rows`、`fps`、`frameDurationMs`、`loop`、归一化 `pivot` 及相对纹理文件名）。图集上限为单边 `4096 px`、总像素 `4,194,304`。
+- **Godot 4**（[`engines/godot4/`](engines/godot4/README.md)）：生成 `engine/godot4/sprite_frames.json` 与起步 `sprite_frames.tres`，并提供可复用 `pixelfx_loader.gd` / `pixelfx_player.gd`（`AtlasTexture`、`SpriteFrames`、`TEXTURE_FILTER_NEAREST`、`Lossless`、`centered = false` 与左上原点 `offset`）。
+- **Unity 6**（[`engines/unity6/`](engines/unity6/README.md)）：生成 `engine/unity6/unity6_meta.json`（已翻转至左下角原点的 `rect` 与 `pivot`），并提供可复用 `PixelFxAtlasImporter.cs` / `PixelFxPlayer.cs`（`Sprite.Create`、`FilterMode.Point`、`Uncompressed`、`alphaIsTransparency`、`mipmapEnabled = false`）。
+- **验证边界说明**：已完成非对称矩形、非中心锚点、带间距多行且末行未满图集的逐帧像素回切、坐标/锚点转换、播放时序、循环/单次语义及 CLI/MCP/批量路径与覆盖保护测试；本机未安装 Godot 4 / Unity 6 编辑器，未在真实引擎编辑器中执行实际导入验证。
 
 ## 导出格式限制
 

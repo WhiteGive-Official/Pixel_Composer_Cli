@@ -413,15 +413,40 @@ server.tool(
 
 server.tool(
   "pixelfx_render",
-  "Render a recipe (or with optional overrides) to PNG frames, spritesheet, GIF preview, and metadata inside outRoot.",
+  "Render a recipe (or with optional overrides) to PNG frames, spritesheet, GIF preview, metadata, and optional Godot 4 / Unity 6 engine atlas exports inside outRoot.",
   {
     recipePath: z.string().min(1).optional(),
     recipe: z.record(z.unknown()).optional(),
     overrides: z.record(z.unknown()).optional(),
     outDir: z.string().min(1),
     overwrite: z.boolean().optional(),
+    engines: z.array(z.enum(["godot4", "unity6"])).min(1).optional(),
+    atlasColumns: z.number().int().min(1).max(64).optional(),
+    atlasPadding: z.number().int().min(0).max(16).optional(),
+    pivot: z
+      .object({
+        x: z.number().min(0).max(1),
+        y: z.number().min(0).max(1),
+      })
+      .optional(),
+    loop: z.boolean().optional(),
+    animationName: z.string().min(1).max(48).optional(),
+    pixelsPerUnit: z.number().positive().max(1024).optional(),
   },
-  async ({ recipePath, recipe, overrides, outDir, overwrite }) => {
+  async ({
+    recipePath,
+    recipe,
+    overrides,
+    outDir,
+    overwrite,
+    engines,
+    atlasColumns,
+    atlasPadding,
+    pivot,
+    loop,
+    animationName,
+    pixelsPerUnit,
+  }) => {
     try {
       const input = loadRecipeInput({ recipePath, recipe });
       const effectiveRaw = overrides
@@ -433,6 +458,29 @@ server.tool(
         input.baseDir,
         rootOpts,
       );
+      const hasEngineExtras =
+        atlasColumns !== undefined ||
+        atlasPadding !== undefined ||
+        pivot !== undefined ||
+        loop !== undefined ||
+        animationName !== undefined ||
+        pixelsPerUnit !== undefined;
+      if (!engines && hasEngineExtras) {
+        throw new Error(
+          'Engine/atlas options (atlasColumns, atlasPadding, pivot, loop, animationName, pixelsPerUnit) require "engines" (godot4 and/or unity6)',
+        );
+      }
+      const engineExport = engines
+        ? {
+            targets: engines,
+            ...(atlasColumns !== undefined ? { columns: atlasColumns } : {}),
+            ...(atlasPadding !== undefined ? { padding: atlasPadding } : {}),
+            ...(pivot !== undefined ? { pivot } : {}),
+            ...(loop !== undefined ? { loop } : {}),
+            ...(animationName !== undefined ? { animationName } : {}),
+            ...(pixelsPerUnit !== undefined ? { pixelsPerUnit } : {}),
+          }
+        : undefined;
       const exported = renderValidatedToDir(
         validated.recipe,
         validated.assets,
@@ -442,6 +490,7 @@ server.tool(
           outRoot: roots.outRoot,
           protectedFiles: [...input.protectedFiles, ...validated.assetPaths],
           allowOverwrite: overwrite === true,
+          ...(engineExport ? { engineExport } : {}),
         },
       );
       const { width, height } = getRecipeDimensions(validated.recipe);
@@ -462,6 +511,7 @@ server.tool(
           metadata: exported.metadata,
           frames: exported.frames,
         },
+        ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
       });
     } catch (err) {
       return errText(err);
