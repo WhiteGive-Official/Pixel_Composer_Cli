@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { GifWriter } from "omggif";
 import { PNG } from "pngjs";
-import { getRecipeDimensions } from "./recipe.ts";
-import type { Recipe } from "./recipe.ts";
+import { getNodePalettes, getRecipeDimensions } from "./recipe.ts";
+import type { Palette, Recipe } from "./recipe.ts";
 
 export interface FrameRect {
   readonly index: number;
@@ -22,6 +22,7 @@ export interface Metadata {
   readonly fps: number;
   readonly seed: number;
   readonly palette: Recipe["palette"];
+  readonly nodePalettes?: Readonly<Record<string, Palette>>;
   readonly spritesheet: {
     readonly file: "spritesheet.png";
     readonly width: number;
@@ -342,6 +343,7 @@ export function buildMetadata(recipe: Recipe): Metadata {
   const frameDelaysCs = computeGifFrameDelaysCs(recipe.frames, recipe.fps);
   const frameDelaysMs = frameDelaysCs.map((cs) => cs * 10);
   const durationMs = frameDelaysMs.reduce((sum, ms) => sum + ms, 0);
+  const nodePalettes = getNodePalettes(recipe);
   return {
     effect: recipe.effect,
     frameWidth: width,
@@ -350,6 +352,7 @@ export function buildMetadata(recipe: Recipe): Metadata {
     fps: recipe.fps,
     seed: recipe.seed,
     palette: recipe.palette,
+    ...(nodePalettes ? { nodePalettes } : {}),
     spritesheet: {
       file: "spritesheet.png",
       width: width * recipe.frames,

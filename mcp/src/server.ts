@@ -20,7 +20,7 @@ import {
   validateRecipeValue,
 } from "../../src/engine.ts";
 import type { VariantSpec } from "../../src/engine.ts";
-import { getRecipeDimensions } from "../../src/recipe.ts";
+import { getNodePalettes, getRecipeDimensions } from "../../src/recipe.ts";
 import { resolveSafeReadPath, resolveSafeWritePath } from "../../src/security.ts";
 
 function parseServerRoots(argv: readonly string[]): {
@@ -177,6 +177,7 @@ server.tool(
       );
       const r = validated.recipe;
       const { width, height } = getRecipeDimensions(r);
+      const nodePalettes = getNodePalettes(r);
       return okJson({
         ok: true,
         valid: true,
@@ -188,6 +189,7 @@ server.tool(
         fps: r.fps,
         seed: r.seed,
         palette: r.palette,
+        ...(nodePalettes ? { nodePalettes } : {}),
         ...(r.effect === "graph"
           ? {
               nodeCount: r.nodes.length,
@@ -494,6 +496,7 @@ server.tool(
         },
       );
       const { width, height } = getRecipeDimensions(validated.recipe);
+      const nodePalettes = getNodePalettes(validated.recipe);
       return okJson({
         ok: true,
         effect: validated.recipe.effect,
@@ -504,6 +507,7 @@ server.tool(
         fps: validated.recipe.fps,
         seed: validated.recipe.seed,
         palette: validated.recipe.palette,
+        ...(nodePalettes ? { nodePalettes } : {}),
         outDir: exported.outDir,
         files: {
           preview: exported.preview,

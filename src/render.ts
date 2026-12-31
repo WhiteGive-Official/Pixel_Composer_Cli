@@ -1,6 +1,6 @@
 import { sampleNumberParam } from "./animation.ts";
 import { evaluateGraph } from "./graph.ts";
-import { getNodeSpec } from "./nodes/index.ts";
+import { applyPaletteMapping, getNodeSpec } from "./nodes/index.ts";
 import type { DecodedAsset, PaletteRgb, StaticParamValue } from "./nodes/index.ts";
 import {
   getCompiledGraph,
@@ -10,6 +10,7 @@ import {
 } from "./recipe.ts";
 import type {
   GraphRecipe,
+  Palette,
   ParsedGraphNode,
   Recipe,
   ShockwaveRecipe,
@@ -242,12 +243,24 @@ class PixelCanvas {
     }
   }
 
-  toRgba(paletteRgb: readonly (readonly [number, number, number])[]): Uint8Array {
+  toRgba(paletteRgb: PaletteRgb): Uint8Array {
+    if (paletteRgb.length < 2) {
+      throw new RangeError(
+        `Palette must contain at least 2 colors (got ${paletteRgb.length})`,
+      );
+    }
+    const last = paletteRgb.length - 1;
+    const mappedPalette = [
+      paletteRgb[Math.round((0 * last) / 3)]!,
+      paletteRgb[Math.round((1 * last) / 3)]!,
+      paletteRgb[Math.round((2 * last) / 3)]!,
+      paletteRgb[Math.round((3 * last) / 3)]!,
+    ] as const;
     const out = new Uint8Array(this.size * this.size * 4);
     for (let i = 0; i < this.indices.length; i++) {
       const idx = this.indices[i]!;
       if (idx < 0) continue;
-      const rgb = paletteRgb[idx]!;
+      const rgb = mappedPalette[idx]!;
       const o = i * 4;
       out[o] = rgb[0];
       out[o + 1] = rgb[1];
@@ -317,9 +330,8 @@ function assertFrameIndex(index: number, frames: number): void {
   }
 }
 
-function resolvePaletteRgb(recipe: Recipe): PaletteRgb {
-  const p = recipe.palette.map(hexToRgb);
-  return [p[0]!, p[1]!, p[2]!, p[3]!];
+function resolvePaletteRgb(palette: Palette): PaletteRgb {
+  return Object.freeze(palette.map((hex) => Object.freeze(hexToRgb(hex))));
 }
 
 function renderGraphNode(
@@ -331,6 +343,7 @@ function renderGraphNode(
   height: number,
   seed: number,
   palette: PaletteRgb,
+  nodePalette: PaletteRgb | undefined,
   assets?: ReadonlyMap<string, DecodedAsset>,
 ): Uint8Array {
   const spec = getNodeSpec(node.type);
@@ -345,17 +358,26 @@ function renderGraphNode(
       staticParams[key] = value;
     }
   }
-  return spec.run(inputs, staticParams, {
+  const effectivePalette = nodePalette ?? palette;
+  const rawOut = spec.run(inputs, staticParams, {
     size: Math.min(width, height),
     width,
     height,
     seed,
     nodeId: node.id,
-    palette,
+    palette: effectivePalette,
     frameIndex,
     frameCount,
     ...(assets ? { assets } : {}),
   });
+  if (node.type !== "colorize" && nodePalette !== undefined) {
+    return applyPaletteMapping(rawOut, width, height, nodePalette, {
+      mode: "stepped",
+      gamma: 1,
+      alphaThreshold: 0,
+    });
+  }
+  return rawOut;
 }
 
 function createGraphFrameRenderer(
@@ -363,7 +385,13 @@ function createGraphFrameRenderer(
   assets?: ReadonlyMap<string, DecodedAsset>,
 ): (index: number) => Uint8Array {
   const compiled = getCompiledGraph(recipe);
-  const paletteRgb = resolvePaletteRgb(recipe);
+  const globalPaletteRgb = resolvePaletteRgb(recipe.palette);
+  const nodePaletteMap = new Map<string, PaletteRgb>();
+  for (const node of compiled.reachableOrder) {
+    if (node.palette !== undefined) {
+      nodePaletteMap.set(node.id, resolvePaletteRgb(node.palette));
+    }
+  }
   return (index: number) => {
     assertFrameIndex(index, recipe.frames);
     const out = evaluateGraph<ParsedGraphNode, Uint8Array>(compiled, (node, inputs) =>
@@ -375,7 +403,8 @@ function createGraphFrameRenderer(
         recipe.width,
         recipe.height,
         recipe.seed,
-        paletteRgb,
+        globalPaletteRgb,
+        nodePaletteMap.get(node.id),
         assets,
       ),
     );
@@ -696,7 +725,7 @@ function renderShockwaveFrame(recipe: ShockwaveRecipe, index: number): Uint8Arra
     }
   }
 
-  const paletteRgb = recipe.palette.map(hexToRgb);
+  const paletteRgb = resolvePaletteRgb(recipe.palette);
   return canvas.toRgba(paletteRgb);
 }
 

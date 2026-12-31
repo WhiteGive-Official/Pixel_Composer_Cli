@@ -33,6 +33,10 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
     path.join(REPO_ROOT, "examples", "portrait_drift.json"),
     path.join(workDir, "portrait_drift.json"),
   );
+  fs.copyFileSync(
+    path.join(REPO_ROOT, "examples", "palette_prism.json"),
+    path.join(workDir, "palette_prism.json"),
+  );
 
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -202,6 +206,78 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
     );
     assert.equal(cliRectRes.status, 0, cliRectRes.stderr);
     assert.equal(Buffer.from(rectImg.data, "base64").equals(fs.readFileSync(cliRectPng)), true);
+
+    // 3d. Dynamic multicolor palette & node-independent palette parity across MCP describe, validate, preview, render, and batch
+    const descColRes = await client.callTool({
+      name: "pixelfx_describe_node",
+      arguments: { type: "colorize" },
+    });
+    assert.equal(Boolean(descColRes.isError), false);
+    const descCol = JSON.parse(
+      (descColRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { node: { palette: { minColors: number; maxColors: number } } };
+    assert.equal(descCol.node.palette.minColors, 2);
+    assert.equal(descCol.node.palette.maxColors, 256);
+
+    const prismValRes = await client.callTool({
+      name: "pixelfx_validate",
+      arguments: { recipePath: "palette_prism.json" },
+    });
+    assert.equal(Boolean(prismValRes.isError), false);
+    const prismVal = JSON.parse(
+      (prismValRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { palette: string[]; nodePalettes: Record<string, string[]> };
+    assert.equal(prismVal.palette.length, 12);
+    assert.deepEqual(Object.keys(prismVal.nodePalettes).sort(), [
+      "core_colored",
+      "outer_ring",
+      "stars",
+    ]);
+
+    const prismRenderRes = await client.callTool({
+      name: "pixelfx_render",
+      arguments: { recipePath: "palette_prism.json", outDir: "prism_mcp" },
+    });
+    assert.equal(Boolean(prismRenderRes.isError), false, JSON.stringify(prismRenderRes.content));
+
+    const prismCliDir = path.join(outDir, "prism_cli");
+    const prismCliRes = spawnSync(
+      process.execPath,
+      [CLI_PATH, "render", path.join(workDir, "palette_prism.json"), "--out", prismCliDir],
+      { encoding: "utf8" },
+    );
+    assert.equal(prismCliRes.status, 0, prismCliRes.stderr);
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "prism_mcp/spritesheet.png")).equals(
+        fs.readFileSync(path.join(prismCliDir, "spritesheet.png")),
+      ),
+      true,
+      "MCP and CLI palette_prism spritesheet.png must match byte-for-byte",
+    );
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "prism_mcp/metadata.json"), "utf8"),
+      fs.readFileSync(path.join(prismCliDir, "metadata.json"), "utf8"),
+      "MCP and CLI palette_prism metadata.json must match identically",
+    );
+
+    const prismBatchRes = await client.callTool({
+      name: "pixelfx_batch",
+      arguments: {
+        manifest: {
+          tasks: [
+            { id: "prism_b", recipe: "palette_prism.json", outDir: "prism_batch" },
+          ],
+        },
+      },
+    });
+    assert.equal(Boolean(prismBatchRes.isError), false, JSON.stringify(prismBatchRes.content));
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "prism_batch/spritesheet.png")).equals(
+        fs.readFileSync(path.join(prismCliDir, "spritesheet.png")),
+      ),
+      true,
+      "MCP batch and CLI palette_prism spritesheet.png must match byte-for-byte",
+    );
 
     // 4. Copy preset & render inside outRoot
     const copyRes = await client.callTool({

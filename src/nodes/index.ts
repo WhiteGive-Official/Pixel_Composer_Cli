@@ -1,11 +1,14 @@
 import { cellularNode } from "./cellular.ts";
 import {
+  applyPaletteMapping,
   blendNode,
   colorizeNode,
   glowNode,
   maskNode,
   outlineNode,
 } from "./effects.ts";
+export type { PaletteMapMode, PaletteMapOptions } from "./effects.ts";
+export { applyPaletteMapping };
 import { gradientNode } from "./gradient.ts";
 import { pngNode } from "./image.ts";
 import { levelsNode } from "./levels.ts";
@@ -66,6 +69,10 @@ export function getNodeSpec(type: string): NodeSpec | undefined {
 }
 
 export function describeNode(spec: NodeSpec) {
+  const paletteBehavior =
+    spec.type === "colorize"
+      ? "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette using this node's mode, gamma, and alphaThreshold."
+      : "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) applies one default stepped luminance mapping (gamma=1) to this node's output while preserving alpha; omitted keeps original output unchanged.";
   return {
     type: spec.type,
     summary: spec.summary,
@@ -93,5 +100,13 @@ export function describeNode(spec: NodeSpec) {
       }
       return base;
     }),
+    palette: {
+      optional: true,
+      minColors: 2,
+      maxColors: 256,
+      format: "#RRGGBB",
+      allowDuplicates: true,
+      behavior: paletteBehavior,
+    },
   };
 }

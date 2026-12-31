@@ -147,11 +147,21 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`examples/portrait_drift.json`](examples/portrait_drift.json) | `graph` | 循环 | P4.2 竖幅 `64×128` 满幅 `displace`（`boundary: "clamp"`）与正圆月环 |
 | [`examples/landscape_horizon.json`](examples/landscape_horizon.json) | `graph` | 循环 | P4.2 横幅 `128×64` 满幅 `displace`（`boundary: "wrap"`）与正圆日环 |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | 循环 | P3 原创 24×24 透明道具 PNG（`examples/assets/crystal_sword.png`），叠加背后蓝光与前景粒子 |
+| [`examples/palette_prism.json`](examples/palette_prism.json) | `graph` | 循环 | P5.1 多色棱镜光球示例（全局 12 色 + 节点独立 8/6/5 色色板） |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | 变体清单 | — | 苍蓝与翠绿火焰变体定义 |
 | [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | 变体清单 | — | `cloudscape` 晴空与晚霞纯换色变体（形状与节奏完全一致） |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | 批量清单 | — | 批量渲染两份火焰变体与水晶剑光晕示例 |
 | [`examples/p43_batch_manifest.json`](examples/p43_batch_manifest.json) | 批量清单 | — | P4.3 批量渲染云海晚霞、水面涟漪、竖幅星云、治疗光点与命中火花 |
 | [`examples/p44_engine_batch_manifest.json`](examples/p44_engine_batch_manifest.json) | 批量清单 | — | P4.4 含 `engineExport` 选项的批量导出示例（竖幅循环与单次火花，同时导出 Godot 4 与 Unity 6） |
+
+## 动态调色板与节点独立配色
+
+- 全局 `palette` 支持 **2～256** 个 `#RRGGBB` 十六进制颜色（统一转为大写、保留原序、允许重复色、解析后不可变）。
+- `graph` 配方中的任意节点均可在与 `params` 同级的位置设置可选 `palette` 字段（2～256 个 `#RRGGBB` 颜色）：
+  - **`colorize` 节点**：优先使用节点自身 `palette`，否则继承全局 `palette`。`stepped`、`dither`、`smooth` 三种模式均按实际色数映射，保留 `gamma`、`alphaThreshold` 与 Bayer 4×4 抖动行为，且不会重复着色。
+  - **其他图像节点**（包括 `png`、`ring`、`sparkle`、`levels` 等）：仅在显式配置节点 `palette` 时，对自身输出执行一次默认硬分层（`stepped`，`gamma = 1`，`alphaThreshold = 0`）亮度映射并保留透明度，不污染输入或共享分支；未指定时保持原输出颜色不变。
+- 旧版 `shockwave` 的四档强度按 `round(i * (N - 1) / 3)` 映射至动态色板，完整保留原四档造型。
+- `metadata.json`、CLI `validate`/`render` 与 MCP `pixelfx_validate`/`pixelfx_render` 在存在节点独立色板时同步输出 `nodePalettes`。`posterize` 保持独立的通道色阶量化语义。
 
 ## 内置节点库（共 21 种）
 

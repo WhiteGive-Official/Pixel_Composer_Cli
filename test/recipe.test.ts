@@ -129,10 +129,19 @@ test("enforces total pixel count limit", () => {
 });
 
 test("rejects invalid palette formats", () => {
+  const palette257 = Array.from({ length: 257 }, (_, i) => {
+    const v = (i % 256).toString(16).padStart(2, "0").toUpperCase();
+    return `#${v}${v}${v}`;
+  });
+  const sparse = new Array<string>(2);
+  sparse[0] = "#5522CC";
+
   const invalidPalettes: unknown[] = [
     "#5522CC",
-    ["#5522CC", "#8855FF", "#66DDFF"],
-    ["#5522CC", "#8855FF", "#66DDFF", "#FFFFFF", "#000000"],
+    [],
+    ["#5522CC"],
+    palette257,
+    sparse,
     ["#52C", "#8855FF", "#66DDFF", "#FFFFFF"],
     ["5522CC", "#8855FF", "#66DDFF", "#FFFFFF"],
     ["#5522CCFF", "#8855FF", "#66DDFF", "#FFFFFF"],

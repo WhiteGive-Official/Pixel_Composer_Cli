@@ -18,7 +18,7 @@ import {
 import type { VariantSpec } from "./engine.ts";
 import type { EngineExportOptions, EngineTarget } from "./engine-export.ts";
 import { searchPresets } from "./presets.ts";
-import { getRecipeDimensions } from "./recipe.ts";
+import { getNodePalettes, getRecipeDimensions } from "./recipe.ts";
 import { resolveSafeWritePath } from "./security.ts";
 
 class CliUsageError extends Error {
@@ -254,6 +254,7 @@ function handleValidate(argv: readonly string[]): void {
   const { recipe } = validated;
 
   if (recipe.effect === "graph") {
+    const nodePalettes = getNodePalettes(recipe);
     writeJson({
       ok: true,
       valid: true,
@@ -265,6 +266,7 @@ function handleValidate(argv: readonly string[]): void {
       fps: recipe.fps,
       seed: recipe.seed,
       palette: recipe.palette,
+      ...(nodePalettes ? { nodePalettes } : {}),
       nodeCount: recipe.nodes.length,
       reachableNodeCount: validated.reachableNodeCount,
       output: recipe.output,
@@ -303,6 +305,7 @@ function handleRender(argv: readonly string[]): void {
   );
   const { recipe } = validated;
   const { width, height } = getRecipeDimensions(recipe);
+  const nodePalettes = getNodePalettes(recipe);
   writeJson({
     ok: true,
     effect: recipe.effect,
@@ -313,6 +316,7 @@ function handleRender(argv: readonly string[]): void {
     fps: recipe.fps,
     seed: recipe.seed,
     palette: recipe.palette,
+    ...(nodePalettes ? { nodePalettes } : {}),
     outDir: exported.outDir,
     files: {
       preview: exported.preview,

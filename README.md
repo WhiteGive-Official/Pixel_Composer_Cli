@@ -147,11 +147,21 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 | [`examples/portrait_drift.json`](examples/portrait_drift.json) | `graph` | Loop | P4.2 portrait `64×128` full-frame `displace` (`boundary: "clamp"`) with round moon & ring |
 | [`examples/landscape_horizon.json`](examples/landscape_horizon.json) | `graph` | Loop | P4.2 landscape `128×64` full-frame `displace` (`boundary: "wrap"`) with round sun & halo |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | Loop | P3 original 24×24 PNG prop (`examples/assets/crystal_sword.png`) with rear blue aura & foreground particles |
+| [`examples/palette_prism.json`](examples/palette_prism.json) | `graph` | Loop | P5.1 multicolor prism orb (12-color global palette + independent 8/6/5-color node palettes) |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | spec | — | Azure & emerald fire variant definitions |
 | [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | spec | — | Clear sky vs sunset palette-only swap for `cloudscape` |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | manifest | — | Batch manifest rendering two fire variants + sword glow |
 | [`examples/p43_batch_manifest.json`](examples/p43_batch_manifest.json) | manifest | — | P4.3 batch manifest rendering scenes, ripples, and foreground VFX |
 | [`examples/p44_engine_batch_manifest.json`](examples/p44_engine_batch_manifest.json) | manifest | — | P4.4 batch manifest exporting portrait loop & one-shot VFX with `engineExport` for Godot 4 & Unity 6 |
+
+## Dynamic Palettes & Per-Node Coloring
+
+- Global `palette` accepts **2–256** `#RRGGBB` hex colors (normalized to uppercase, original order preserved, duplicate colors allowed, immutable after parsing).
+- Any `graph` node accepts an optional `palette` array (2–256 `#RRGGBB` colors) as a sibling field to `params`:
+  - **`colorize`**: uses its own `palette` when specified, otherwise inherits the global `palette`. All three modes (`stepped`, `dither`, `smooth`) map luminance across the actual palette length while preserving `gamma`, `alphaThreshold`, and Bayer 4×4 behavior (no double colorizing).
+  - **Other image nodes** (including `png`, `ring`, `sparkle`, `levels`, etc.): only when `palette` is explicitly set, apply one default `stepped` luminance mapping (`gamma = 1`, `alphaThreshold = 0`) to that node's output while preserving alpha, without mutating upstream inputs or shared sibling branches. Omitting `palette` keeps original output colors unchanged.
+- Legacy `shockwave` maps its 4 intensity tiers via `round(i * (N - 1) / 3)` to dynamic palettes, preserving the original 4-tier silhouette.
+- `metadata.json`, CLI `validate`/`render`, and MCP `pixelfx_validate`/`pixelfx_render` include `nodePalettes` whenever any node sets a local `palette`. `posterize` keeps its independent per-channel quantization semantics.
 
 ## Built-in Node Library (21 Nodes)
 

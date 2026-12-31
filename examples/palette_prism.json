@@ -1,0 +1,178 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 16,
+  "fps": 12,
+  "seed": 510,
+  "palette": [
+    "#110A2E",
+    "#1D1652",
+    "#23327A",
+    "#1F57A3",
+    "#1B82B8",
+    "#22B0B8",
+    "#47D6A9",
+    "#8AE899",
+    "#C9F2A2",
+    "#EEF5C6",
+    "#FFF8E0",
+    "#FFFFFF"
+  ],
+  "nodes": [
+    {
+      "id": "halo_ring",
+      "type": "ring",
+      "inputs": {},
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 0, "value": 0.33, "easing": "easeInOut" },
+            { "frame": 8, "value": 0.36, "easing": "easeInOut" }
+          ]
+        },
+        "width": 0.16,
+        "brightness": 0.92,
+        "softness": 0.92
+      }
+    },
+    {
+      "id": "halo_colored",
+      "type": "colorize",
+      "inputs": { "image": "halo_ring" },
+      "params": {
+        "mode": "dither",
+        "gamma": 1.1,
+        "alphaThreshold": 0
+      }
+    },
+    {
+      "id": "outer_ring",
+      "type": "ring",
+      "inputs": {},
+      "palette": [
+        "#1B144A",
+        "#2F2D8C",
+        "#3864CC",
+        "#3DAEEB",
+        "#8DE3FF",
+        "#EBFBFF"
+      ],
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 0, "value": 0.28, "easing": "easeInOut" },
+            { "frame": 8, "value": 0.31, "easing": "easeInOut" }
+          ]
+        },
+        "width": 0.08,
+        "brightness": 1,
+        "softness": 0.85
+      }
+    },
+    {
+      "id": "core_shape",
+      "type": "circle",
+      "inputs": {},
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 0, "value": 0.21, "easing": "easeInOut" },
+            { "frame": 8, "value": 0.25, "easing": "easeInOut" }
+          ]
+        },
+        "brightness": 1,
+        "softness": 0.92
+      }
+    },
+    {
+      "id": "core_colored",
+      "type": "colorize",
+      "inputs": { "image": "core_shape" },
+      "palette": [
+        "#3D0B28",
+        "#78163A",
+        "#B82E3A",
+        "#E65C2E",
+        "#FF912E",
+        "#FFC847",
+        "#FFEE99",
+        "#FFFFF0"
+      ],
+      "params": {
+        "mode": "stepped",
+        "gamma": 0.9,
+        "alphaThreshold": 0
+      }
+    },
+    {
+      "id": "stars",
+      "type": "sparkle",
+      "inputs": {},
+      "palette": [
+        "#4F1A4B",
+        "#9E2D7A",
+        "#E05EA8",
+        "#FFAED2",
+        "#FFF5FA"
+      ],
+      "params": {
+        "count": 10,
+        "sizeMin": 2,
+        "sizeMax": 5,
+        "points": "four",
+        "margin": 0.14,
+        "duty": 0.65,
+        "twinkleSpeed": 1,
+        "loop": true,
+        "brightness": 1,
+        "softness": 0.72
+      }
+    },
+    {
+      "id": "layer_ring",
+      "type": "blend",
+      "inputs": {
+        "base": "halo_colored",
+        "layer": "outer_ring"
+      },
+      "params": {
+        "mode": "normal",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "layer_core",
+      "type": "blend",
+      "inputs": {
+        "base": "layer_ring",
+        "layer": "core_colored"
+      },
+      "params": {
+        "mode": "normal",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "output_comp",
+      "type": "blend",
+      "inputs": {
+        "base": "layer_core",
+        "layer": "stars"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 1
+      }
+    }
+  ],
+  "output": "output_comp"
+}

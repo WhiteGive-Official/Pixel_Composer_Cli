@@ -7,7 +7,7 @@ import {
   luminance,
   unitToByte,
 } from "./types.ts";
-import type { NodeSpec } from "./types.ts";
+import type { NodeSpec, PaletteRgb } from "./types.ts";
 
 export const outlineNode: NodeSpec = {
   type: "outline",
@@ -302,9 +302,82 @@ export const blendNode: NodeSpec = {
   },
 };
 
+export type PaletteMapMode = "stepped" | "smooth" | "dither";
+
+export interface PaletteMapOptions {
+  readonly mode?: PaletteMapMode;
+  readonly gamma?: number;
+  readonly alphaThreshold?: number;
+}
+
+export function applyPaletteMapping(
+  src: Uint8Array,
+  width: number,
+  height: number,
+  palette: PaletteRgb,
+  options?: PaletteMapOptions,
+): Uint8Array {
+  if (palette.length < 2 || palette.length > 256) {
+    throw new RangeError(
+      `Palette must contain between 2 and 256 colors (got ${palette.length})`,
+    );
+  }
+  const mode = options?.mode ?? "stepped";
+  const gamma = options?.gamma ?? 1;
+  const alphaThreshold = options?.alphaThreshold ?? 0;
+  const last = palette.length - 1;
+  const out = createEmptyImage(width, height);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 4;
+      const aByte = src[o + 3]!;
+      if (aByte === 0) continue;
+      const a = byteToUnit(aByte);
+      if (alphaThreshold > 0 && a < alphaThreshold) continue;
+
+      const lumRaw = luminance(src[o]!, src[o + 1]!, src[o + 2]!);
+      const lum = clamp01(Math.pow(lumRaw, gamma));
+
+      if (mode === "smooth") {
+        const scaled = lum * last;
+        const idx0 = Math.min(last - 1, Math.floor(scaled));
+        const frac = scaled - idx0;
+        const c0 = palette[idx0]!;
+        const c1 = palette[idx0 + 1]!;
+        out[o] = Math.round(c0[0] + (c1[0] - c0[0]) * frac);
+        out[o + 1] = Math.round(c0[1] + (c1[1] - c0[1]) * frac);
+        out[o + 2] = Math.round(c0[2] + (c1[2] - c0[2]) * frac);
+      } else if (mode === "dither") {
+        const scaled = lum * last;
+        const idx0 = Math.min(last, Math.floor(scaled));
+        const frac = scaled - idx0;
+        const idx = idx0 < last && frac > bayerThreshold(x, y) ? idx0 + 1 : idx0;
+        const c = palette[idx]!;
+        out[o] = c[0];
+        out[o + 1] = c[1];
+        out[o + 2] = c[2];
+      } else {
+        // stepped
+        const idx = Math.min(last, Math.floor(lum * palette.length));
+        const c = palette[idx]!;
+        out[o] = c[0];
+        out[o + 1] = c[1];
+        out[o + 2] = c[2];
+      }
+
+      // When alphaThreshold cuts faint fringes, snap remaining pixels to crisp alpha.
+      out[o + 3] = alphaThreshold > 0 ? 255 : aByte;
+    }
+  }
+
+  return out;
+}
+
 export const colorizeNode: NodeSpec = {
   type: "colorize",
-  summary: "Map pixel luminance to the recipe's 4-color palette while preserving transparency.",
+  summary:
+    "Map pixel luminance to the node's optional palette (2-256 colors) or inherit the recipe palette while preserving transparency.",
   inputs: [{ name: "image", description: "Source RGBA8 image." }],
   params: [
     {
@@ -314,7 +387,8 @@ export const colorizeNode: NodeSpec = {
       values: ["stepped", "smooth", "dither"],
       unit: "none",
       animatable: false,
-      description: "Mapping style: stepped (4 hard stops), dither (Bayer 4x4), or smooth.",
+      description:
+        "Mapping style: stepped (hard stops across palette length), dither (Bayer 4x4), or smooth.",
     },
     {
       name: "gamma",
@@ -340,56 +414,11 @@ export const colorizeNode: NodeSpec = {
   run(inputs, params, ctx) {
     const src = inputs.image!;
     const { width, height } = getContextDims(ctx);
-    const out = createEmptyImage(width, height);
-    const mode = params.mode as string;
-    const gamma = params.gamma as number;
-    const alphaThreshold = params.alphaThreshold as number;
-    const pal = ctx.palette;
-
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const o = (y * width + x) * 4;
-        const aByte = src[o + 3]!;
-        if (aByte === 0) continue;
-        const a = byteToUnit(aByte);
-        if (alphaThreshold > 0 && a < alphaThreshold) continue;
-
-        const lumRaw = luminance(src[o]!, src[o + 1]!, src[o + 2]!);
-        const lum = clamp01(Math.pow(lumRaw, gamma));
-
-        if (mode === "smooth") {
-          const scaled = lum * 3;
-          const idx0 = Math.min(2, Math.floor(scaled));
-          const frac = scaled - idx0;
-          const c0 = pal[idx0]!;
-          const c1 = pal[idx0 + 1]!;
-          out[o] = Math.round(c0[0] + (c1[0] - c0[0]) * frac);
-          out[o + 1] = Math.round(c0[1] + (c1[1] - c0[1]) * frac);
-          out[o + 2] = Math.round(c0[2] + (c1[2] - c0[2]) * frac);
-        } else if (mode === "dither") {
-          const scaled = lum * 3;
-          const idx0 = Math.min(3, Math.floor(scaled));
-          const frac = scaled - idx0;
-          const idx = idx0 < 3 && frac > bayerThreshold(x, y) ? idx0 + 1 : idx0;
-          const c = pal[idx]!;
-          out[o] = c[0];
-          out[o + 1] = c[1];
-          out[o + 2] = c[2];
-        } else {
-          // stepped
-          const idx = Math.min(3, Math.floor(lum * 4));
-          const c = pal[idx]!;
-          out[o] = c[0];
-          out[o + 1] = c[1];
-          out[o + 2] = c[2];
-        }
-
-        // When alphaThreshold cuts faint fringes, snap remaining pixels to crisp alpha.
-        out[o + 3] = alphaThreshold > 0 ? 255 : aByte;
-      }
-    }
-
-    return out;
+    return applyPaletteMapping(src, width, height, ctx.palette, {
+      mode: params.mode as PaletteMapMode,
+      gamma: params.gamma as number,
+      alphaThreshold: params.alphaThreshold as number,
+    });
   },
 };
 

@@ -1,6 +1,6 @@
 export type Rgb = readonly [number, number, number];
 
-export type PaletteRgb = readonly [Rgb, Rgb, Rgb, Rgb];
+export type PaletteRgb = readonly Rgb[];
 
 export interface DecodedAsset {
   readonly width: number;

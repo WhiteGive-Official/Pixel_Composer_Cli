@@ -16,7 +16,7 @@ import type { ParamSpec, StaticParamValue } from "./nodes/index.ts";
 
 export type EffectType = "shockwave" | "graph";
 
-export type Palette = readonly [string, string, string, string];
+export type Palette = readonly string[];
 
 export type ResolvedNodeParam = NumberParam | StaticParamValue;
 
@@ -25,6 +25,7 @@ export interface ParsedGraphNode {
   readonly type: string;
   readonly inputs: Readonly<Record<string, string>>;
   readonly params: Readonly<Record<string, ResolvedNodeParam>>;
+  readonly palette?: Palette;
 }
 
 export interface ShockwaveRecipe {
@@ -56,7 +57,7 @@ export const RECIPE_LIMITS = {
   frames: { min: 1, max: 64 },
   fps: { min: 1, max: 60 },
   seed: { min: 0, max: 2_147_483_647 },
-  paletteLength: 4,
+  palette: { min: 2, max: 256 },
   maxTotalPixels: 1_048_576,
 } as const;
 
@@ -70,7 +71,7 @@ const COMMON_KEYS = new Set([
 ]);
 
 const GRAPH_KEYS = new Set([...COMMON_KEYS, "width", "height", "nodes", "output"]);
-const NODE_KEYS = new Set(["id", "type", "inputs", "params"]);
+const NODE_KEYS = new Set(["id", "type", "inputs", "params", "palette"]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 const compiledGraphCache = new WeakMap<
@@ -124,20 +125,28 @@ function validateIntegerField(
 
 function validatePalette(
   obj: Record<string, unknown>,
+  fieldPath: string,
   issues: string[],
+  options?: { readonly required?: boolean; readonly labelSuffix?: string },
 ): Palette | undefined {
+  const suffix = options?.labelSuffix ?? "";
   if (!Object.hasOwn(obj, "palette")) {
-    issues.push('missing required field "palette"');
+    if (options?.required !== false) {
+      issues.push(`missing required field "${fieldPath}"${suffix}`);
+    }
     return undefined;
   }
   const raw = obj.palette;
+  const { min, max } = RECIPE_LIMITS.palette;
   if (!Array.isArray(raw)) {
-    issues.push('field "palette" must be an array of 4 #RRGGBB color strings');
+    issues.push(
+      `field "${fieldPath}"${suffix} must be an array of ${min} to ${max} #RRGGBB color strings`,
+    );
     return undefined;
   }
-  if (raw.length !== RECIPE_LIMITS.paletteLength) {
+  if (raw.length < min || raw.length > max) {
     issues.push(
-      `field "palette" must contain exactly ${RECIPE_LIMITS.paletteLength} colors (got ${raw.length})`,
+      `field "${fieldPath}"${suffix} must contain between ${min} and ${max} colors (got ${raw.length})`,
     );
     return undefined;
   }
@@ -146,21 +155,16 @@ function validatePalette(
     const entry = raw[i];
     if (typeof entry !== "string" || !HEX_COLOR_RE.test(entry)) {
       issues.push(
-        `field "palette[${i}]" must be a valid #RRGGBB hex color string (got ${JSON.stringify(entry)})`,
+        `field "${fieldPath}[${i}]"${suffix} must be a valid #RRGGBB hex color string (got ${JSON.stringify(entry)})`,
       );
       continue;
     }
     normalized.push(entry.toUpperCase());
   }
-  if (normalized.length !== RECIPE_LIMITS.paletteLength) {
+  if (normalized.length !== raw.length) {
     return undefined;
   }
-  return Object.freeze([
-    normalized[0]!,
-    normalized[1]!,
-    normalized[2]!,
-    normalized[3]!,
-  ]) as Palette;
+  return Object.freeze(normalized);
 }
 
 function validateParamValue(
@@ -418,15 +422,28 @@ function parseGraphSection(
       }
     }
 
+    const nodePalette = validatePalette(rawNode, `${nodePath}.palette`, issues, {
+      required: false,
+      labelSuffix: idLabel,
+    });
+
     if (id !== undefined && spec !== undefined) {
-      parsedNodes.push(
-        Object.freeze({
-          id,
-          type: spec.type,
-          inputs: Object.freeze(inputs),
-          params: Object.freeze(params),
-        }),
-      );
+      const parsedNode: ParsedGraphNode =
+        nodePalette !== undefined
+          ? {
+              id,
+              type: spec.type,
+              inputs: Object.freeze(inputs),
+              params: Object.freeze(params),
+              palette: nodePalette,
+            }
+          : {
+              id,
+              type: spec.type,
+              inputs: Object.freeze(inputs),
+              params: Object.freeze(params),
+            };
+      parsedNodes.push(Object.freeze(parsedNode));
     }
   }
 
@@ -510,7 +527,7 @@ export function parseRecipe(value: unknown): Recipe {
   const frames = validateIntegerField(value, "frames", issues);
   const fps = validateIntegerField(value, "fps", issues);
   const seed = validateIntegerField(value, "seed", issues);
-  const palette = validatePalette(value, issues);
+  const palette = validatePalette(value, "palette", issues);
 
   if (width !== undefined && height !== undefined && frames !== undefined) {
     const totalPixels = width * height * frames;
@@ -602,6 +619,23 @@ export function getCompiledGraph(
   const compiled = validateAndSortGraph(recipe.nodes, recipe.output);
   compiledGraphCache.set(recipe, compiled);
   return compiled;
+}
+
+export function getNodePalettes(
+  recipe: Recipe,
+): Readonly<Record<string, Palette>> | undefined {
+  if (recipe.effect !== "graph") {
+    return undefined;
+  }
+  const map: Record<string, Palette> = {};
+  let count = 0;
+  for (const node of recipe.nodes) {
+    if (node.palette !== undefined) {
+      map[node.id] = node.palette;
+      count++;
+    }
+  }
+  return count > 0 ? Object.freeze(map) : undefined;
 }
 
 export function hexToRgb(hex: string): readonly [number, number, number] {
