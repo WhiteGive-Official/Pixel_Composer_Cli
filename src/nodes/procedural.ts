@@ -26,33 +26,6 @@ function hash2D(ix: number, iy: number, seed: number): number {
   return ((h ^ (h >>> 13)) >>> 0) / 4_294_967_296;
 }
 
-function sampleValueNoise(
-  sx: number,
-  sy: number,
-  seed: number,
-  periodX: number,
-  periodY: number,
-): number {
-  const ix0 = Math.floor(sx);
-  const iy0 = Math.floor(sy);
-  const fx = smoothstep(sx - ix0);
-  const fy = smoothstep(sy - iy0);
-
-  const wx0 = periodX > 0 ? wrapMod(ix0, periodX) : ix0;
-  const wx1 = periodX > 0 ? wrapMod(ix0 + 1, periodX) : ix0 + 1;
-  const wy0 = periodY > 0 ? wrapMod(iy0, periodY) : iy0;
-  const wy1 = periodY > 0 ? wrapMod(iy0 + 1, periodY) : iy0 + 1;
-
-  const v00 = hash2D(wx0, wy0, seed);
-  const v10 = hash2D(wx1, wy0, seed);
-  const v01 = hash2D(wx0, wy1, seed);
-  const v11 = hash2D(wx1, wy1, seed);
-
-  const top = v00 + (v10 - v00) * fx;
-  const bot = v01 + (v11 - v01) * fx;
-  return top + (bot - top) * fy;
-}
-
 export const fractalNoiseNode: NodeSpec = {
   type: "fractalNoise",
   summary:
@@ -217,39 +190,92 @@ export const fractalNoiseNode: NodeSpec = {
       ? Math.round(flowY) * basePeriod * phase
       : (flowY * ctx.frameIndex) / scale;
 
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        let freq = 1;
-        let amp = 1;
-        let sum = 0;
-        let ampSum = 0;
+    const pixelCount = width * height;
+    const sumBuf = new Float64Array(pixelCount);
+    const wx0Arr = new Int32Array(width);
+    const wx1Arr = new Int32Array(width);
+    const fxArr = new Float64Array(width);
+    const row0Cache = new Float64Array(width);
+    const row1Cache = new Float64Array(width);
+    const row0Alt = new Float64Array(width);
+    const row1Alt = new Float64Array(width);
 
-        for (let oct = 0; oct < octaves; oct++) {
-          const intFreq = loop ? Math.max(1, Math.round(freq)) : freq;
-          const p = loop ? basePeriod * intFreq : 0;
-          const sx = ((x + offsetX) / scale + shiftCellsX) * intFreq;
-          const sy = ((y + offsetY) / scale + shiftCellsY) * intFreq;
-          const octSeed = (baseSeed + Math.imul(oct + 1, 0x9e3779b1)) >>> 0;
-          sum += sampleValueNoise(sx, sy, octSeed, p, p) * amp;
-          ampSum += amp;
-          freq *= lacunarity;
-          amp *= persistence;
+    let freq = 1;
+    let amp = 1;
+    let ampSum = 0;
+
+    // Invert octave loop outside (y, x) and reuse per-row lattice hashes across consecutive rows.
+    for (let oct = 0; oct < octaves; oct++) {
+      const intFreq = loop ? Math.max(1, Math.round(freq)) : freq;
+      const p = loop ? basePeriod * intFreq : 0;
+      const octSeed = (baseSeed + Math.imul(oct + 1, 0x9e3779b1)) >>> 0;
+
+      for (let x = 0; x < width; x++) {
+        const sx = ((x + offsetX) / scale + shiftCellsX) * intFreq;
+        const ix0 = Math.floor(sx);
+        wx0Arr[x] = p > 0 ? wrapMod(ix0, p) : ix0;
+        wx1Arr[x] = p > 0 ? wrapMod(ix0 + 1, p) : ix0 + 1;
+        fxArr[x] = smoothstep(sx - ix0);
+      }
+
+      let prevWy0 = -2147483648;
+      let prevWy1 = -2147483648;
+      let hasPrev = false;
+
+      for (let y = 0; y < height; y++) {
+        const sy = ((y + offsetY) / scale + shiftCellsY) * intFreq;
+        const iy0 = Math.floor(sy);
+        const fy = smoothstep(sy - iy0);
+        const wy0 = p > 0 ? wrapMod(iy0, p) : iy0;
+        const wy1 = p > 0 ? wrapMod(iy0 + 1, p) : iy0 + 1;
+
+        if (!hasPrev || wy0 !== prevWy0) {
+          if (hasPrev && wy0 === prevWy1) {
+            row0Cache.set(row0Alt);
+            row1Cache.set(row1Alt);
+          } else {
+            for (let x = 0; x < width; x++) {
+              row0Cache[x] = hash2D(wx0Arr[x]!, wy0, octSeed);
+              row1Cache[x] = hash2D(wx1Arr[x]!, wy0, octSeed);
+            }
+          }
+          for (let x = 0; x < width; x++) {
+            row0Alt[x] = hash2D(wx0Arr[x]!, wy1, octSeed);
+            row1Alt[x] = hash2D(wx1Arr[x]!, wy1, octSeed);
+          }
+          prevWy0 = wy0;
+          prevWy1 = wy1;
+          hasPrev = true;
         }
 
-        const raw = ampSum > 0 ? sum / ampSum : 0;
-        const shaped = clamp01((raw - 0.5) * contrast + 0.5);
-        if (shaped < threshold) continue;
-        const normalized =
-          threshold > 0
-            ? clamp01((shaped - threshold) / (1 - threshold))
-            : shaped;
-        const lum = unitToByte(normalized * brightness);
-        const o = (y * width + x) * 4;
-        out[o] = lum;
-        out[o + 1] = lum;
-        out[o + 2] = lum;
-        out[o + 3] = 255;
+        const rowBase = y * width;
+        for (let x = 0; x < width; x++) {
+          const fx = fxArr[x]!;
+          const top = row0Cache[x]! + (row1Cache[x]! - row0Cache[x]!) * fx;
+          const bot = row0Alt[x]! + (row1Alt[x]! - row0Alt[x]!) * fx;
+          sumBuf[rowBase + x]! += (top + (bot - top) * fy) * amp;
+        }
       }
+
+      ampSum += amp;
+      freq *= lacunarity;
+      amp *= persistence;
+    }
+
+    for (let pIdx = 0; pIdx < pixelCount; pIdx++) {
+      const raw = ampSum > 0 ? sumBuf[pIdx]! / ampSum : 0;
+      const shaped = clamp01((raw - 0.5) * contrast + 0.5);
+      if (shaped < threshold) continue;
+      const normalized =
+        threshold > 0
+          ? clamp01((shaped - threshold) / (1 - threshold))
+          : shaped;
+      const lum = unitToByte(normalized * brightness);
+      const o = pIdx * 4;
+      out[o] = lum;
+      out[o + 1] = lum;
+      out[o + 2] = lum;
+      out[o + 3] = 255;
     }
     return out;
   },

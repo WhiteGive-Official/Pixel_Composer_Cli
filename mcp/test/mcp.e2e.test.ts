@@ -405,6 +405,29 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
       true,
     );
 
+    // 3f. P5.3 optional worker_threads parity for MCP pixelfx_render (serial vs workers=4)
+    fs.copyFileSync(
+      path.join(REPO_ROOT, "presets", "nebula.json"),
+      path.join(workDir, "nebula.json"),
+    );
+    const nebW1 = await client.callTool({
+      name: "pixelfx_render",
+      arguments: { recipePath: "nebula.json", outDir: "neb_w1", workers: 1 },
+    });
+    const nebW4 = await client.callTool({
+      name: "pixelfx_render",
+      arguments: { recipePath: "nebula.json", outDir: "neb_w4", workers: 4 },
+    });
+    assert.equal(Boolean(nebW1.isError), false, JSON.stringify(nebW1.content));
+    assert.equal(Boolean(nebW4.isError), false, JSON.stringify(nebW4.content));
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "neb_w1/spritesheet.png")).equals(
+        fs.readFileSync(path.join(outDir, "neb_w4/spritesheet.png")),
+      ),
+      true,
+      "MCP serial and parallel nebula spritesheet.png must match byte-for-byte",
+    );
+
     // 4. Copy preset & render inside outRoot
     const copyRes = await client.callTool({
       name: "pixelfx_copy_preset",

@@ -52,6 +52,13 @@ node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --
 # 完整渲染输出（frames/*.png、spritesheet.png、preview.gif、metadata.json）
 node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
 
+# 可选 CPU worker_threads 多线程并行（默认 1；小图自动保持串行）
+node src/cli.ts render presets/nebula.json --out output/p53/nebula --workers 4
+node src/cli.ts batch examples/batch_manifest.json --workers 4
+
+# 可复现性能基准脚本（区分纯渲染、PNG/GIF 编码与完整导出）
+node scripts/benchmark.ts --label local --repeats 3 --workers 1,2,4,8 --out output/p53/bench.json
+
 # 可选：额外导出 Godot 4 与 Unity 6 多行精灵图集（不影响默认导出）
 node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --pivot 0.5,0.5 --loop false --anim-name hit_spark
 
@@ -205,6 +212,12 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 - **Godot 4**（[`engines/godot4/`](engines/godot4/README.md)）：生成 `engine/godot4/sprite_frames.json` 与起步 `sprite_frames.tres`，并提供可复用 `pixelfx_loader.gd` / `pixelfx_player.gd`（`AtlasTexture`、`SpriteFrames`、`TEXTURE_FILTER_NEAREST`、`Lossless`、`centered = false` 与左上原点 `offset`）。
 - **Unity 6**（[`engines/unity6/`](engines/unity6/README.md)）：生成 `engine/unity6/unity6_meta.json`（已翻转至左下角原点的 `rect` 与 `pivot`），并提供可复用 `PixelFxAtlasImporter.cs` / `PixelFxPlayer.cs`（`Sprite.Create`、`FilterMode.Point`、`Uncompressed`、`alphaIsTransparency`、`mipmapEnabled = false`）。
 - **验证边界说明**：已完成非对称矩形、非中心锚点、带间距多行且末行未满图集的逐帧像素回切、坐标/锚点转换、播放时序、循环/单次语义及 CLI/MCP/批量路径与覆盖保护测试；本机未安装 Godot 4 / Unity 6 编辑器，未在真实引擎编辑器中执行实际导入验证。
+
+## 性能与 CPU 多线程
+
+- **跨帧静态子图缓存**：严格限定在单个 `createRenderer` 实例作用域内（上限 `16 MiB` / `64` 条）。仅当节点自身无时间依赖、无动画轨道且所有上游均静态时才复用（例如 `lava_cycle` 的静态 `fractalNoise`/`colorize` 与 `sword_glow` 的 `png` 节点仅计算 1 次）。`particles`、`ripples`、`sparkle`、`paletteCycle`、带流动的 `fractalNoise`、`loop: true` 的 `cellular` 及未知节点类型均保守按动态处理；返回帧缓冲区始终拷贝，避免调用方修改污染缓存。
+- **计算热点优化**：`cellular` 按帧预计算格点特征偏移并用平方距离比较替代逐像素重复哈希、三角函数与 `Math.hypot`；`fractalNoise` 将倍频循环外提至 `(y, x)` 之外并跨行复用格点哈希。全部输出保持严格确定性（精确匹配 21 份旧配方 / 372 帧 SHA256 基线）。
+- **可选 `worker_threads`（`--workers` / `workers`，范围 `1..32`，默认 `1`）**：接入 CLI `render`/`batch` 与 MCP `pixelfx_render`/`pixelfx_batch`（总像素低于 `131,072` 的小任务自动走串行）。主线程保留全部输入/输出预检、PNG 解码与写盘控制，worker 仅负责计算并零拷贝传回帧缓冲且在结束时可靠释放。在当前小画布预算下，热点优化后的单线程常快于冷启动 worker（受 Node TypeScript worker 启动开销影响）；多线程收益主要体现在高负载重计算渲染（如 `256×256×16` 大半径 `glow`）与多任务批量队列。
 
 ## 导出格式限制
 

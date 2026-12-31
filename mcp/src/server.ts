@@ -16,9 +16,9 @@ import {
   listCatalog,
   loadRawRecipeFile,
   previewRecipe,
-  renderValidatedToDir,
+  renderValidatedToDirAsync,
   rewritePngNodePaths,
-  runBatchManifest,
+  runBatchManifestAsync,
   savePaletteJsonFile,
   searchBuiltinPalettes,
   tuneRecipe,
@@ -558,6 +558,7 @@ server.tool(
     overrides: z.record(z.unknown()).optional(),
     outDir: z.string().min(1),
     overwrite: z.boolean().optional(),
+    workers: z.number().int().min(1).max(32).optional(),
     engines: z.array(z.enum(["godot4", "unity6"])).min(1).optional(),
     atlasColumns: z.number().int().min(1).max(64).optional(),
     atlasPadding: z.number().int().min(0).max(16).optional(),
@@ -577,6 +578,7 @@ server.tool(
     overrides,
     outDir,
     overwrite,
+    workers,
     engines,
     atlasColumns,
     atlasPadding,
@@ -619,7 +621,8 @@ server.tool(
             ...(pixelsPerUnit !== undefined ? { pixelsPerUnit } : {}),
           }
         : undefined;
-      const exported = renderValidatedToDir(
+      const exported = await renderValidatedToDirAsync(
+        effectiveRaw,
         validated.recipe,
         validated.assets,
         outDir,
@@ -628,6 +631,7 @@ server.tool(
           outRoot: roots.outRoot,
           protectedFiles: [...input.protectedFiles, ...validated.assetPaths],
           allowOverwrite: overwrite === true,
+          ...(workers !== undefined ? { workers } : {}),
           ...(engineExport ? { engineExport } : {}),
         },
       );
@@ -644,6 +648,7 @@ server.tool(
         seed: validated.recipe.seed,
         palette: validated.recipe.palette,
         ...(nodePalettes ? { nodePalettes } : {}),
+        ...(workers !== undefined ? { workersUsed: exported.workersUsed } : {}),
         outDir: exported.outDir,
         files: {
           preview: exported.preview,
@@ -665,8 +670,9 @@ server.tool(
   {
     manifestPath: z.string().min(1).optional(),
     manifest: z.record(z.unknown()).optional(),
+    workers: z.number().int().min(1).max(32).optional(),
   },
-  async ({ manifestPath, manifest }) => {
+  async ({ manifestPath, manifest, workers }) => {
     try {
       const hasPath = manifestPath !== undefined;
       const hasInline = manifest !== undefined;
@@ -690,14 +696,22 @@ server.tool(
       } else {
         manifestRaw = manifest;
       }
-      const report = runBatchManifest(manifestRaw, baseDir, {
+      const report = await runBatchManifestAsync(manifestRaw, baseDir, {
         ...rootOpts,
         outBaseDir,
         protectedFiles,
+        ...(workers !== undefined ? { workers } : {}),
       });
+      const payload = workers !== undefined ? report : {
+        ok: report.ok,
+        total: report.total,
+        succeeded: report.succeeded,
+        failed: report.failed,
+        results: report.results,
+      };
       return {
         isError: !report.ok,
-        content: [{ type: "text" as const, text: JSON.stringify(report) }],
+        content: [{ type: "text" as const, text: JSON.stringify(payload) }],
       };
     } catch (err) {
       return errText(err);

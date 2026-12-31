@@ -52,6 +52,13 @@ node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --
 # Full render (frames/*.png, spritesheet.png, preview.gif, metadata.json)
 node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
 
+# Optional CPU worker_threads parallelism for heavy renders or multi-task batches (default 1)
+node src/cli.ts render presets/nebula.json --out output/p53/nebula --workers 4
+node src/cli.ts batch examples/batch_manifest.json --workers 4
+
+# Reproducible CPU performance benchmark (pure render vs PNG/GIF encode vs export)
+node scripts/benchmark.ts --label local --repeats 3 --workers 1,2,4,8 --out output/p53/bench.json
+
 # Optional Godot 4 & Unity 6 multi-row atlas export (default render unchanged)
 node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --pivot 0.5,0.5 --loop false --anim-name hit_spark
 
@@ -205,6 +212,12 @@ Engine export is **opt-in** via CLI (`--engines godot4,unity6`), MCP (`pixelfx_r
 - **Godot 4** ([`engines/godot4/`](engines/godot4/README.md)): exports `engine/godot4/sprite_frames.json` and starter `sprite_frames.tres`, plus reusable `pixelfx_loader.gd` / `pixelfx_player.gd` (`AtlasTexture`, `SpriteFrames`, `TEXTURE_FILTER_NEAREST`, `Lossless`, `centered = false`, top-left `offset`).
 - **Unity 6** ([`engines/unity6/`](engines/unity6/README.md)): exports `engine/unity6/unity6_meta.json` (bottom-left Y-flipped `rect` and `pivot`), plus reusable `PixelFxAtlasImporter.cs` / `PixelFxPlayer.cs` (`Sprite.Create`, `FilterMode.Point`, `Uncompressed`, `alphaIsTransparency`, `mipmapEnabled = false`).
 - **Verification boundary**: atlas pixel round-trip slicing (asymmetric rects, non-center pivots, padded multi-row incomplete final rows), coordinate/pivot math, timing, loop/one-shot semantics, and CLI/MCP/batch protections are tested in Node.js; no local Godot 4 or Unity 6 editor runtime was available for live editor import testing.
+
+## Performance & CPU Parallelism
+
+- **Cross-frame static subgraph cache**: scoped to each `createRenderer` instance with bounded limits (`16 MiB` / `64` entries). Only nodes that are explicitly time-independent, have no animated keyframe tracks, and whose upstream inputs are all static are reused across frames (e.g., `lava_cycle`'s static `fractalNoise` + `colorize` branches and `sword_glow`'s `png` node evaluate once per sequence). `particles`, `ripples`, `sparkle`, `paletteCycle`, flowing `fractalNoise`, `loop: true` `cellular`, and unknown node types stay dynamic. Returned frame buffers are always copied so caller mutations never pollute cached state.
+- **Hotspot optimizations**: `cellular` precomputes cell feature point offsets once per frame and compares squared distances before taking `Math.sqrt`; `fractalNoise` moves the octave loop outside `(y, x)` and reuses per-row lattice hashes across consecutive rows. All outputs remain bit-for-bit deterministic (exact match with the 21-recipe / 372-frame SHA256 baseline).
+- **Optional `worker_threads` (`--workers` / `workers`, `1..32`, default `1`)**: available on CLI `render`/`batch` and MCP `pixelfx_render`/`pixelfx_batch` (small renders below `131,072` total pixels automatically stay serial). Main thread owns all preflight checks, PNG decoding, and file writes; workers return transferred RGBA buffers cleanly and terminate in `finally`. On current small canvas budgets, serial + hotspot optimizations are often faster than cold-spawning workers due to Node TypeScript worker startup overhead; workers pay off on heavier high-resolution renders (e.g., `256×256×16` with large `glow`) and large multi-task batches.
 
 ## Output Format Limits
 

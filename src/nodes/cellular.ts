@@ -185,6 +185,63 @@ export const cellularNode: NodeSpec = {
       ? Math.round(flowY) * period * phase
       : (flowY * ctx.frameIndex) / scale;
 
+    const startSx = offsetX / scale + shiftCellsX;
+    const startSy = offsetY / scale + shiftCellsY;
+    const endSx = (width - 1 + offsetX) / scale + shiftCellsX;
+    const endSy = (height - 1 + offsetY) / scale + shiftCellsY;
+
+    const minCx = Math.floor(startSx) - 1;
+    const maxCx = Math.floor(endSx) + 1;
+    const minCy = Math.floor(startSy) - 1;
+    const maxCy = Math.floor(endSy) + 1;
+
+    // Precompute cell feature point offsets once per frame to avoid redundant hashes & trig per pixel.
+    const orbitR = 0.5 * jitter;
+    let tableW = 0;
+    let tableBaseX = 0;
+    let tableBaseY = 0;
+    let cellOffX: Float64Array | undefined;
+    let cellOffY: Float64Array | undefined;
+
+    if (loop) {
+      tableW = period;
+      const count = period * period;
+      cellOffX = new Float64Array(count);
+      cellOffY = new Float64Array(count);
+      for (let wy = 0; wy < period; wy++) {
+        const rowOff = wy * period;
+        for (let wx = 0; wx < period; wx++) {
+          const rx = hash2D(wx, wy, baseSeed);
+          const ry = hash2D(wx, wy, seedB);
+          const angOffset = hash2D(wx, wy, seedC) * TAU;
+          const ang = loopAngle + angOffset;
+          const idx = rowOff + wx;
+          cellOffX[idx] = 0.5 + Math.cos(ang) * orbitR * (0.5 + 0.5 * rx);
+          cellOffY[idx] = 0.5 + Math.sin(ang) * orbitR * (0.5 + 0.5 * ry);
+        }
+      }
+    } else {
+      const gridW = maxCx - minCx + 1;
+      const gridH = maxCy - minCy + 1;
+      if (gridW * gridH <= 16_384) {
+        tableW = gridW;
+        tableBaseX = minCx;
+        tableBaseY = minCy;
+        cellOffX = new Float64Array(gridW * gridH);
+        cellOffY = new Float64Array(gridW * gridH);
+        for (let cy = minCy; cy <= maxCy; cy++) {
+          const rowOff = (cy - minCy) * gridW;
+          for (let cx = minCx; cx <= maxCx; cx++) {
+            const rx = hash2D(cx, cy, baseSeed);
+            const ry = hash2D(cx, cy, seedB);
+            const idx = rowOff + (cx - minCx);
+            cellOffX[idx] = 0.5 + (rx - 0.5) * jitter;
+            cellOffY[idx] = 0.5 + (ry - 0.5) * jitter;
+          }
+        }
+      }
+    }
+
     for (let y = 0; y < height; y++) {
       const sy = (y + offsetY) / scale + shiftCellsY;
       const iy = Math.floor(sy);
@@ -192,47 +249,51 @@ export const cellularNode: NodeSpec = {
         const sx = (x + offsetX) / scale + shiftCellsX;
         const ix = Math.floor(sx);
 
-        let f1 = Number.POSITIVE_INFINITY;
-        let f2 = Number.POSITIVE_INFINITY;
+        let f1Sq = Number.POSITIVE_INFINITY;
+        let f2Sq = Number.POSITIVE_INFINITY;
 
         for (let oy = -1; oy <= 1; oy++) {
           const cy = iy + oy;
           const wy = loop ? wrapMod(cy, period) : cy;
+          const dyBase = cy - sy;
           for (let ox = -1; ox <= 1; ox++) {
             const cx = ix + ox;
             const wx = loop ? wrapMod(cx, period) : cx;
 
-            const rx = hash2D(wx, wy, baseSeed);
-            const ry = hash2D(wx, wy, seedB);
-            let px: number;
-            let py: number;
-            if (loop) {
-              const angOffset = hash2D(wx, wy, seedC) * TAU;
-              const orbitR = 0.5 * jitter;
-              px = cx + 0.5 + Math.cos(loopAngle + angOffset) * orbitR * (0.5 + 0.5 * rx);
-              py = cy + 0.5 + Math.sin(loopAngle + angOffset) * orbitR * (0.5 + 0.5 * ry);
+            let offX: number;
+            let offY: number;
+            if (cellOffX && cellOffY) {
+              const tIdx = loop
+                ? wy * tableW + wx
+                : (cy - tableBaseY) * tableW + (cx - tableBaseX);
+              offX = cellOffX[tIdx]!;
+              offY = cellOffY[tIdx]!;
             } else {
-              px = cx + 0.5 + (rx - 0.5) * jitter;
-              py = cy + 0.5 + (ry - 0.5) * jitter;
+              const rx = hash2D(wx, wy, baseSeed);
+              const ry = hash2D(wx, wy, seedB);
+              offX = 0.5 + (rx - 0.5) * jitter;
+              offY = 0.5 + (ry - 0.5) * jitter;
             }
 
-            const d = Math.hypot(sx - px, sy - py);
-            if (d < f1) {
-              f2 = f1;
-              f1 = d;
-            } else if (d < f2) {
-              f2 = d;
+            const dx = cx + offX - sx;
+            const dy = dyBase + offY;
+            const dSq = dx * dx + dy * dy;
+            if (dSq < f1Sq) {
+              f2Sq = f1Sq;
+              f1Sq = dSq;
+            } else if (dSq < f2Sq) {
+              f2Sq = dSq;
             }
           }
         }
 
         let val: number;
         if (metric === "f2") {
-          val = clamp01(f2 / 1.45);
+          val = clamp01(Math.sqrt(f2Sq) / 1.45);
         } else if (metric === "edge") {
-          val = clamp01((f2 - f1) * 1.4);
+          val = clamp01((Math.sqrt(f2Sq) - Math.sqrt(f1Sq)) * 1.4);
         } else {
-          val = clamp01(f1);
+          val = clamp01(Math.sqrt(f1Sq));
         }
         if (invert) val = 1 - val;
 

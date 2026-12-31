@@ -1,5 +1,6 @@
 import { sampleNumberParam } from "./animation.ts";
 import { evaluateGraph } from "./graph.ts";
+import type { CompiledGraph } from "./graph.ts";
 import { PALETTE_NATIVE_NODE_TYPES, applyPaletteMapping, getNodeSpec } from "./nodes/index.ts";
 import type { DecodedAsset, PaletteRgb, StaticParamValue } from "./nodes/index.ts";
 import {
@@ -380,10 +381,113 @@ function renderGraphNode(
   return rawOut;
 }
 
-function createGraphFrameRenderer(
+export const STATIC_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+export const STATIC_CACHE_MAX_ENTRIES = 64;
+
+const STATIC_SAFE_NODE_TYPES: ReadonlySet<string> = new Set([
+  "circle",
+  "ring",
+  "noise",
+  "outline",
+  "glow",
+  "blend",
+  "colorize",
+  "mask",
+  "transform",
+  "displace",
+  "dissolve",
+  "stroke",
+  "png",
+  "posterize",
+  "levels",
+  "gradient",
+  "paletteMap",
+  // Conditionally static (checked individually below):
+  "fractalNoise",
+  "cellular",
+]);
+
+function isNodeParamAnimated(node: ParsedGraphNode): boolean {
+  for (const val of Object.values(node.params)) {
+    if (typeof val === "object" && val !== null && val.kind === "animated") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getStaticParamNumber(node: ParsedGraphNode, key: string): number {
+  const val = node.params[key];
+  if (typeof val === "number") return val;
+  if (typeof val === "object" && val !== null && val.kind === "static") {
+    return val.value;
+  }
+  return 0;
+}
+
+function isNodeSelfStatic(node: ParsedGraphNode): boolean {
+  if (!STATIC_SAFE_NODE_TYPES.has(node.type)) {
+    return false;
+  }
+  if (isNodeParamAnimated(node)) {
+    return false;
+  }
+  if (node.type === "cellular") {
+    const loop = node.params.loop === true;
+    const flowX = getStaticParamNumber(node, "flowX");
+    const flowY = getStaticParamNumber(node, "flowY");
+    // cellular orbits feature points whenever loop === true, even if flowX/flowY are 0.
+    if (loop || flowX !== 0 || flowY !== 0) {
+      return false;
+    }
+  } else if (node.type === "fractalNoise") {
+    const flowX = getStaticParamNumber(node, "flowX");
+    const flowY = getStaticParamNumber(node, "flowY");
+    if (flowX !== 0 || flowY !== 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function getStaticNodeIds(compiled: CompiledGraph<ParsedGraphNode>): ReadonlySet<string> {
+  const staticIds = new Set<string>();
+  for (const node of compiled.reachableOrder) {
+    if (!isNodeSelfStatic(node)) continue;
+    let allUpstreamStatic = true;
+    for (const upstreamId of Object.values(node.inputs)) {
+      if (!staticIds.has(upstreamId)) {
+        allUpstreamStatic = false;
+        break;
+      }
+    }
+    if (allUpstreamStatic) {
+      staticIds.add(node.id);
+    }
+  }
+  return staticIds;
+}
+
+export interface RendererOptions {
+  readonly disableCache?: boolean;
+  readonly maxCacheBytes?: number;
+  readonly maxCacheEntries?: number;
+}
+
+export interface RendererStats {
+  readonly staticNodeIds: readonly string[];
+  readonly nodeEvalCounts: Record<string, number>;
+  cacheHits: number;
+  cacheMisses: number;
+  cachedBytes: number;
+  cachedEntries: number;
+}
+
+function createGraphFrameRendererWithStats(
   recipe: GraphRecipe,
   assets?: ReadonlyMap<string, DecodedAsset>,
-): (index: number) => Uint8Array {
+  options?: RendererOptions,
+): { readonly render: (index: number) => Uint8Array; readonly stats: RendererStats } {
   const compiled = getCompiledGraph(recipe);
   const globalPaletteRgb = resolvePaletteRgb(recipe.palette);
   const nodePaletteMap = new Map<string, PaletteRgb>();
@@ -392,10 +496,57 @@ function createGraphFrameRenderer(
       nodePaletteMap.set(node.id, resolvePaletteRgb(node.palette));
     }
   }
-  return (index: number) => {
+
+  const useCache = options?.disableCache !== true;
+  const maxCacheBytes = options?.maxCacheBytes ?? STATIC_CACHE_MAX_BYTES;
+  const maxCacheEntries = options?.maxCacheEntries ?? STATIC_CACHE_MAX_ENTRIES;
+  const staticIds = useCache ? getStaticNodeIds(compiled) : new Set<string>();
+  const staticCache = new Map<string, Uint8Array>();
+
+  const stats: RendererStats = {
+    staticNodeIds: Array.from(staticIds).sort(),
+    nodeEvalCounts: {},
+    cacheHits: 0,
+    cacheMisses: 0,
+    cachedBytes: 0,
+    cachedEntries: 0,
+  };
+
+  const render = (index: number): Uint8Array => {
     assertFrameIndex(index, recipe.frames);
-    const out = evaluateGraph<ParsedGraphNode, Uint8Array>(compiled, (node, inputs) =>
-      renderGraphNode(
+    const out = evaluateGraph<ParsedGraphNode, Uint8Array>(compiled, (node, inputs) => {
+      if (useCache && staticIds.has(node.id)) {
+        const hit = staticCache.get(node.id);
+        if (hit !== undefined) {
+          stats.cacheHits++;
+          return hit;
+        }
+        stats.cacheMisses++;
+        const computed = renderGraphNode(
+          node,
+          inputs,
+          index,
+          recipe.frames,
+          recipe.width,
+          recipe.height,
+          recipe.seed,
+          globalPaletteRgb,
+          nodePaletteMap.get(node.id),
+          assets,
+        );
+        stats.nodeEvalCounts[node.id] = (stats.nodeEvalCounts[node.id] ?? 0) + 1;
+        if (
+          staticCache.size < maxCacheEntries &&
+          stats.cachedBytes + computed.byteLength <= maxCacheBytes
+        ) {
+          staticCache.set(node.id, computed);
+          stats.cachedBytes += computed.byteLength;
+          stats.cachedEntries = staticCache.size;
+        }
+        return computed;
+      }
+      stats.nodeEvalCounts[node.id] = (stats.nodeEvalCounts[node.id] ?? 0) + 1;
+      return renderGraphNode(
         node,
         inputs,
         index,
@@ -406,10 +557,19 @@ function createGraphFrameRenderer(
         globalPaletteRgb,
         nodePaletteMap.get(node.id),
         assets,
-      ),
-    );
+      );
+    });
     return new Uint8Array(out);
   };
+
+  return { render, stats };
+}
+
+function createGraphFrameRenderer(
+  recipe: GraphRecipe,
+  assets?: ReadonlyMap<string, DecodedAsset>,
+): (index: number) => Uint8Array {
+  return createGraphFrameRendererWithStats(recipe, assets).render;
 }
 
 function renderShockwaveFrame(recipe: ShockwaveRecipe, index: number): Uint8Array {
@@ -727,6 +887,32 @@ function renderShockwaveFrame(recipe: ShockwaveRecipe, index: number): Uint8Arra
 
   const paletteRgb = resolvePaletteRgb(recipe.palette);
   return canvas.toRgba(paletteRgb);
+}
+
+export function createRendererWithStats(
+  recipeInput: Recipe,
+  assets?: ReadonlyMap<string, DecodedAsset>,
+  options?: RendererOptions,
+): { readonly render: (index: number) => Uint8Array; readonly stats: RendererStats } {
+  const recipe =
+    recipeInput.effect === "graph" && hasCompiledGraph(recipeInput)
+      ? recipeInput
+      : parseRecipe(recipeInput);
+  if (recipe.effect === "graph") {
+    return createGraphFrameRendererWithStats(recipe, assets, options);
+  }
+  const stats: RendererStats = {
+    staticNodeIds: [],
+    nodeEvalCounts: {},
+    cacheHits: 0,
+    cacheMisses: 0,
+    cachedBytes: 0,
+    cachedEntries: 0,
+  };
+  return {
+    render: (index: number) => renderShockwaveFrame(recipe, index),
+    stats,
+  };
 }
 
 export function createRenderer(

@@ -25,6 +25,13 @@ import { RecipeValidationError, getCompiledGraph, getRecipeDimensions, parseReci
 import type { GraphRecipe, Recipe } from "./recipe.ts";
 import { renderFrames } from "./render.ts";
 import {
+  MAX_WORKERS,
+  renderFramesWithWorkers,
+  runChunkInWorker,
+  validateWorkersOption,
+} from "./worker-pool.ts";
+import os from "node:os";
+import {
   PathBoundaryError,
   isPathInside,
   resolveSafeReadPath,
@@ -463,18 +470,35 @@ export function renderValidatedToDir(
   }
 
   const frameBuffers = renderFrames(recipe, assets);
+  return writeRenderedArtifacts(
+    recipe,
+    frameBuffers,
+    resolvedOut,
+    outDir,
+    hasEngineExport ? options.engineExport! : undefined,
+  );
+}
+
+function writeRenderedArtifacts(
+  recipe: Recipe,
+  frameBuffers: readonly Uint8Array[],
+  resolvedOut: string,
+  outDir: string,
+  engineExport?: EngineExportOptions,
+): ExportResult & { readonly engineExport?: EngineExportResult } {
   try {
     const exported = exportArtifacts(recipe, frameBuffers, resolvedOut);
     const displayDir = outDir.replace(/\\/g, "/");
-    const engineResult = hasEngineExport
-      ? exportEngineArtifacts(
-          recipe,
-          frameBuffers,
-          resolvedOut,
-          displayDir,
-          options.engineExport!,
-        )
-      : undefined;
+    const engineResult =
+      engineExport !== undefined
+        ? exportEngineArtifacts(
+            recipe,
+            frameBuffers,
+            resolvedOut,
+            displayDir,
+            engineExport,
+          )
+        : undefined;
     return {
       outDir: displayDir,
       preview: path.posix.join(displayDir, "preview.gif"),
@@ -489,6 +513,74 @@ export function renderValidatedToDir(
     const detail = err instanceof Error ? err.message : String(err);
     throw new Error(`Failed to write output artifacts to "${outDir}": ${detail}`);
   }
+}
+
+export async function renderValidatedToDirAsync(
+  rawRecipe: Record<string, unknown>,
+  recipe: Recipe,
+  assets: ReadonlyMap<string, DecodedAsset>,
+  outDir: string,
+  baseDir: string,
+  options?: {
+    readonly outRoot?: string;
+    readonly protectedFiles?: readonly string[];
+    readonly allowOverwrite?: boolean;
+    readonly engineExport?: EngineExportOptions;
+    readonly workers?: number;
+  },
+): Promise<ExportResult & { readonly engineExport?: EngineExportResult; readonly workersUsed: number }> {
+  const workers = validateWorkersOption(options?.workers);
+  const resolvedOut = resolveSafeWritePath(outDir, baseDir, options?.outRoot);
+  const hasEngineExport =
+    options !== undefined &&
+    Object.hasOwn(options, "engineExport") &&
+    options.engineExport !== undefined;
+  const normEngine = hasEngineExport
+    ? normalizeEngineExportOptions(options.engineExport!, recipe.frames)
+    : undefined;
+  if (normEngine) {
+    const { width: frameW, height: frameH } = getRecipeDimensions(recipe);
+    computeGridAtlasLayout(recipe.frames, frameW, frameH, {
+      ...(normEngine.columns !== undefined ? { columns: normEngine.columns } : {}),
+      padding: normEngine.padding,
+    });
+  }
+
+  const resolvedCandidates = preflightOutputPaths(
+    resolvedOut,
+    outDir,
+    recipe,
+    normEngine?.targets,
+    options?.outRoot,
+  );
+
+  if (options?.protectedFiles && options.protectedFiles.length > 0) {
+    assertOutputDoesNotClobberInputs(
+      resolvedCandidates,
+      options.protectedFiles,
+    );
+  }
+  if (options?.allowOverwrite === false) {
+    assertNoExistingArtifacts(resolvedCandidates);
+  }
+
+  const { frames: frameBuffers, workersUsed } = await renderFramesWithWorkers(
+    rawRecipe,
+    recipe,
+    assets,
+    workers,
+  );
+  const written = writeRenderedArtifacts(
+    recipe,
+    frameBuffers,
+    resolvedOut,
+    outDir,
+    hasEngineExport ? options.engineExport! : undefined,
+  );
+  return {
+    ...written,
+    workersUsed,
+  };
 }
 
 export function rewritePngNodePaths(
@@ -980,10 +1072,333 @@ export function savePaletteJsonFile(
   return resolvedDest;
 }
 
+function preflightBatchTaskOutput(
+  task: BatchTaskSpec,
+  recipe: Recipe,
+  outBaseDir: string,
+  protectedList: readonly string[],
+  outRoot?: string,
+): { readonly resolvedOut: string; readonly hasEngineExport: boolean } {
+  const resolvedOut = resolveSafeWritePath(task.outDir, outBaseDir, outRoot);
+  const hasEngineExport =
+    Object.hasOwn(task, "engineExport") && task.engineExport !== undefined;
+  const normEngine = hasEngineExport
+    ? normalizeEngineExportOptions(task.engineExport!, recipe.frames)
+    : undefined;
+  if (normEngine) {
+    const { width: frameW, height: frameH } = getRecipeDimensions(recipe);
+    computeGridAtlasLayout(recipe.frames, frameW, frameH, {
+      ...(normEngine.columns !== undefined ? { columns: normEngine.columns } : {}),
+      padding: normEngine.padding,
+    });
+  }
+  const resolvedCandidates = preflightOutputPaths(
+    resolvedOut,
+    task.outDir,
+    recipe,
+    normEngine?.targets,
+    outRoot,
+  );
+  if (protectedList.length > 0) {
+    assertOutputDoesNotClobberInputs(resolvedCandidates, protectedList);
+  }
+  if (task.overwrite !== true) {
+    assertNoExistingArtifacts(resolvedCandidates);
+  }
+  return { resolvedOut, hasEngineExport };
+}
+
+export async function runBatchManifestAsync(
+  manifestRaw: unknown,
+  manifestDir: string,
+  opts?: RootOptions & {
+    readonly outBaseDir?: string;
+    readonly protectedFiles?: readonly string[];
+    readonly workers?: number;
+  },
+): Promise<BatchReport & { readonly workersUsed: number }> {
+  const workers = validateWorkersOption(opts?.workers);
+  if (workers <= 1) {
+    return {
+      ...runBatchManifest(manifestRaw, manifestDir, opts),
+      workersUsed: 1,
+    };
+  }
+
+  if (!isPlainObject(manifestRaw) || !Array.isArray(manifestRaw.tasks)) {
+    throw new Error('Batch manifest must be an object with a "tasks" array');
+  }
+  const tasks = manifestRaw.tasks as unknown[];
+  if (tasks.length < BATCH_LIMITS.minTasks || tasks.length > BATCH_LIMITS.maxTasks) {
+    throw new Error(
+      `Batch manifest tasks count (${tasks.length}) must be between ${BATCH_LIMITS.minTasks} and ${BATCH_LIMITS.maxTasks}`,
+    );
+  }
+
+  const outBaseDir = opts?.outBaseDir ?? manifestDir;
+  const seenIds = new Set<string>();
+  const seenOutDirs: Array<{ readonly id: string; readonly outDir: string; readonly resolved: string }> = [];
+  const parsedTasks: BatchTaskSpec[] = [];
+
+  for (let i = 0; i < tasks.length; i++) {
+    const rawTask = tasks[i];
+    if (!isPlainObject(rawTask)) {
+      throw new Error(`tasks[${i}] must be an object`);
+    }
+    const id = rawTask.id;
+    const recipe = rawTask.recipe;
+    const outDir = rawTask.outDir;
+    if (typeof id !== "string" || !id.trim()) {
+      throw new Error(`tasks[${i}].id must be a non-empty string`);
+    }
+    if (seenIds.has(id)) {
+      throw new Error(`Duplicate batch task id "${id}"`);
+    }
+    seenIds.add(id);
+
+    if (typeof recipe !== "string" || !recipe.trim()) {
+      throw new Error(`tasks[${i}].recipe (id "${id}") must be a non-empty string`);
+    }
+    if (typeof outDir !== "string" || !outDir.trim()) {
+      throw new Error(`tasks[${i}].outDir (id "${id}") must be a non-empty string`);
+    }
+    for (const key of Object.keys(rawTask)) {
+      if (!["id", "recipe", "outDir", "overrides", "overwrite", "engineExport"].includes(key)) {
+        throw new Error(`Unknown field tasks[${i}].${key} (id "${id}")`);
+      }
+    }
+
+    const resolvedOut = resolveSafeWritePath(outDir, outBaseDir, opts?.outRoot);
+    for (const prev of seenOutDirs) {
+      if (normPath(resolvedOut) === normPath(prev.resolved)) {
+        throw new Error(
+          `Duplicate batch output directory "${outDir}" on task "${id}" (conflicts with "${prev.id}")`,
+        );
+      }
+      if (
+        isPathInside(resolvedOut, prev.resolved) ||
+        isPathInside(prev.resolved, resolvedOut)
+      ) {
+        throw new Error(
+          `Nested batch output directory "${outDir}" on task "${id}" overlaps with "${prev.outDir}" on task "${prev.id}"`,
+        );
+      }
+    }
+    seenOutDirs.push({ id, outDir, resolved: resolvedOut });
+
+    parsedTasks.push({
+      id,
+      recipe,
+      outDir,
+      ...(rawTask.overrides !== undefined
+        ? { overrides: rawTask.overrides as RecipeOverrides }
+        : {}),
+      ...(rawTask.overwrite === true ? { overwrite: true } : {}),
+      ...(Object.hasOwn(rawTask, "engineExport") && rawTask.engineExport !== undefined
+        ? { engineExport: rawTask.engineExport as EngineExportOptions }
+        : {}),
+    });
+  }
+
+  const allProtectedFiles = new Set<string>(opts?.protectedFiles ?? []);
+  const preparedTasks: Array<{
+    readonly task: BatchTaskSpec;
+    readonly effectiveRaw?: Record<string, unknown>;
+    readonly validated?: ReturnType<typeof validateRecipeValue>;
+    readonly error?: string;
+  }> = [];
+
+  for (const task of parsedTasks) {
+    try {
+      const candidateRecipePath = resolveSafeReadPath(
+        task.recipe,
+        manifestDir,
+        opts?.workRoot,
+      );
+      allProtectedFiles.add(candidateRecipePath);
+      const loaded = loadRawRecipeFile(task.recipe, manifestDir, opts);
+      allProtectedFiles.add(loaded.resolvedPath);
+      const effectiveRaw = task.overrides
+        ? applyRecipeOverrides(loaded.raw, task.overrides)
+        : loaded.raw;
+      const validated = validateRecipeValue(
+        effectiveRaw,
+        task.recipe,
+        loaded.recipeDir,
+        opts,
+      );
+      for (const assetPath of validated.assetPaths) {
+        allProtectedFiles.add(assetPath);
+      }
+      preparedTasks.push({ task, effectiveRaw, validated });
+    } catch (err) {
+      preparedTasks.push({
+        task,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  const protectedList = Array.from(allProtectedFiles);
+  const validEntries = preparedTasks.filter(
+    (e): e is typeof e & { effectiveRaw: Record<string, unknown>; validated: ReturnType<typeof validateRecipeValue> } =>
+      e.error === undefined && e.effectiveRaw !== undefined && e.validated !== undefined,
+  );
+
+  let workersUsed = 1;
+  const renderedMap = new Map<string, Uint8Array[]>();
+  const renderErrors = new Map<string, string>();
+
+  if (validEntries.length === 1) {
+    const only = validEntries[0]!;
+    try {
+      preflightBatchTaskOutput(
+        only.task,
+        only.validated.recipe,
+        outBaseDir,
+        protectedList,
+        opts?.outRoot,
+      );
+      const res = await renderFramesWithWorkers(
+        only.effectiveRaw,
+        only.validated.recipe,
+        only.validated.assets,
+        workers,
+      );
+      renderedMap.set(only.task.id, res.frames);
+      workersUsed = res.workersUsed;
+    } catch (err) {
+      renderErrors.set(only.task.id, err instanceof Error ? err.message : String(err));
+    }
+  } else if (validEntries.length >= 2) {
+    const concurrency = Math.min(workers, Math.max(1, os.availableParallelism()), validEntries.length);
+    workersUsed = concurrency;
+    let nextIdx = 0;
+
+    const runWorkerLoop = async (): Promise<void> => {
+      while (true) {
+        const myIdx = nextIdx++;
+        if (myIdx >= validEntries.length) break;
+        const entry = validEntries[myIdx]!;
+        try {
+          // Preflight output paths and atlas budget on main thread before spending worker CPU.
+          preflightBatchTaskOutput(
+            entry.task,
+            entry.validated.recipe,
+            outBaseDir,
+            protectedList,
+            opts?.outRoot,
+          );
+
+          const frameIndices = Array.from({ length: entry.validated.recipe.frames }, (_, i) => i);
+          const items = await runChunkInWorker(
+            entry.effectiveRaw,
+            entry.validated.assets,
+            frameIndices,
+          );
+          const ordered = new Array<Uint8Array>(entry.validated.recipe.frames);
+          for (const item of items) {
+            ordered[item.index] = item.data;
+          }
+          for (let f = 0; f < entry.validated.recipe.frames; f++) {
+            if (!ordered[f]) {
+              throw new Error(`Worker render missing output frame ${f}`);
+            }
+          }
+          renderedMap.set(entry.task.id, ordered);
+        } catch (err) {
+          renderErrors.set(entry.task.id, err instanceof Error ? err.message : String(err));
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => runWorkerLoop()));
+  }
+
+  // Main thread writes all output artifacts sequentially in original manifest order.
+  const results: BatchTaskResult[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  for (const entry of preparedTasks) {
+    const { task } = entry;
+    const preError = entry.error ?? renderErrors.get(task.id);
+    if (preError !== undefined || !entry.validated) {
+      failed++;
+      results.push({
+        id: task.id,
+        status: "error",
+        outDir: task.outDir,
+        error: preError ?? "Unknown batch preparation error",
+      });
+      continue;
+    }
+    const frames = renderedMap.get(task.id);
+    if (!frames) {
+      failed++;
+      results.push({
+        id: task.id,
+        status: "error",
+        outDir: task.outDir,
+        error: "Batch worker did not return rendered frames",
+      });
+      continue;
+    }
+    try {
+      const { resolvedOut, hasEngineExport } = preflightBatchTaskOutput(
+        task,
+        entry.validated.recipe,
+        outBaseDir,
+        protectedList,
+        opts?.outRoot,
+      );
+      const exported = writeRenderedArtifacts(
+        entry.validated.recipe,
+        frames,
+        resolvedOut,
+        task.outDir,
+        hasEngineExport ? task.engineExport! : undefined,
+      );
+      succeeded++;
+      results.push({
+        id: task.id,
+        status: "ok",
+        outDir: exported.outDir,
+        files: {
+          preview: exported.preview,
+          spritesheet: exported.spritesheet,
+          metadata: exported.metadata,
+          frames: exported.frames,
+        },
+        ...(exported.engineExport ? { engineExport: exported.engineExport } : {}),
+      });
+    } catch (err) {
+      failed++;
+      results.push({
+        id: task.id,
+        status: "error",
+        outDir: task.outDir,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return {
+    ok: failed === 0,
+    total: parsedTasks.length,
+    succeeded,
+    failed,
+    results,
+    workersUsed,
+  };
+}
+
 export {
+  MAX_WORKERS,
   extractPaletteFromPngFile,
   getBuiltinPalette,
   getPresetMeta,
   importPaletteFile,
   searchBuiltinPalettes,
+  validateWorkersOption,
 };

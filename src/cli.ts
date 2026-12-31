@@ -12,13 +12,14 @@ import {
   listCatalog,
   loadRawRecipeFile,
   previewRecipe,
-  renderValidatedToDir,
+  renderValidatedToDirAsync,
   rewritePngNodePaths,
-  runBatchManifest,
+  runBatchManifestAsync,
   savePaletteJsonFile,
   searchBuiltinPalettes,
   tuneRecipe,
   validateRecipeValue,
+  validateWorkersOption,
 } from "./engine.ts";
 import type { VariantSpec } from "./engine.ts";
 import type { EngineExportOptions, EngineTarget } from "./engine-export.ts";
@@ -127,11 +128,12 @@ function parseBoolOption(val: string | undefined, name: string): boolean | undef
 function parseRenderArgs(argv: readonly string[]): {
   readonly recipePath: string;
   readonly outDir: string;
+  readonly workers?: number;
   readonly engineExport?: EngineExportOptions;
 } {
   const { positionals, values } = parseFlags(
     argv,
-    new Set(["out", "engines", "atlas-cols", "atlas-padding", "pivot", "loop", "anim-name", "ppu"]),
+    new Set(["out", "workers", "engines", "atlas-cols", "atlas-padding", "pivot", "loop", "anim-name", "ppu"]),
     new Set(),
   );
   if (positionals.length > 1) {
@@ -150,6 +152,8 @@ function parseRenderArgs(argv: readonly string[]): {
     );
   }
 
+  const workersRaw = parseOptionalIntFlag(values.get("workers"), "workers");
+  const workers = workersRaw !== undefined ? validateWorkersOption(workersRaw) : undefined;
   const enginesRaw = values.get("engines");
   const hasEngineExtras =
     values.has("atlas-cols") ||
@@ -164,7 +168,7 @@ function parseRenderArgs(argv: readonly string[]): {
     );
   }
   if (!enginesRaw) {
-    return { recipePath, outDir };
+    return { recipePath, outDir, ...(workers !== undefined ? { workers } : {}) };
   }
 
   const targets = enginesRaw
@@ -190,6 +194,7 @@ function parseRenderArgs(argv: readonly string[]): {
   return {
     recipePath,
     outDir,
+    ...(workers !== undefined ? { workers } : {}),
     engineExport: {
       targets,
       ...(colsRaw !== undefined ? { columns: Number(colsRaw) } : {}),
@@ -433,11 +438,12 @@ function handleValidate(argv: readonly string[]): void {
   });
 }
 
-function handleRender(argv: readonly string[]): void {
+async function handleRender(argv: readonly string[]): Promise<void> {
   const args = parseRenderArgs(argv);
   const loaded = loadRawRecipeFile(args.recipePath, process.cwd());
   const validated = validateRecipeValue(loaded.raw, args.recipePath, loaded.recipeDir);
-  const exported = renderValidatedToDir(
+  const exported = await renderValidatedToDirAsync(
+    loaded.raw,
     validated.recipe,
     validated.assets,
     args.outDir,
@@ -445,6 +451,7 @@ function handleRender(argv: readonly string[]): void {
     {
       protectedFiles: [loaded.resolvedPath, ...validated.assetPaths],
       allowOverwrite: true,
+      ...(args.workers !== undefined ? { workers: args.workers } : {}),
       ...(args.engineExport ? { engineExport: args.engineExport } : {}),
     },
   );
@@ -462,6 +469,7 @@ function handleRender(argv: readonly string[]): void {
     seed: recipe.seed,
     palette: recipe.palette,
     ...(nodePalettes ? { nodePalettes } : {}),
+    ...(args.workers !== undefined ? { workersUsed: exported.workersUsed } : {}),
     outDir: exported.outDir,
     files: {
       preview: exported.preview,
@@ -670,20 +678,32 @@ function handleTune(argv: readonly string[]): void {
   });
 }
 
-function handleBatch(argv: readonly string[]): void {
-  if (argv.length !== 1 || !argv[0] || argv[0].startsWith("-")) {
-    throw new CliUsageError("Usage: node src/cli.ts batch <manifest.json>");
+async function handleBatch(argv: readonly string[]): Promise<void> {
+  const { positionals, values } = parseFlags(argv, new Set(["workers"]), new Set());
+  const manifestArg = positionals[0];
+  if (positionals.length !== 1 || !manifestArg) {
+    throw new CliUsageError("Usage: node src/cli.ts batch <manifest.json> [--workers 1..32]");
   }
-  const resolvedManifestPath = path.resolve(argv[0]);
+  const workersRaw = parseOptionalIntFlag(values.get("workers"), "workers");
+  const workers = workersRaw !== undefined ? validateWorkersOption(workersRaw) : undefined;
+  const resolvedManifestPath = path.resolve(manifestArg);
   const realManifestPath = fs.existsSync(resolvedManifestPath)
     ? fs.realpathSync(resolvedManifestPath)
     : resolvedManifestPath;
   const text = fs.readFileSync(realManifestPath, "utf8");
   const raw = JSON.parse(text) as unknown;
-  const report = runBatchManifest(raw, path.dirname(realManifestPath), {
+  const report = await runBatchManifestAsync(raw, path.dirname(realManifestPath), {
     protectedFiles: [realManifestPath],
+    ...(workers !== undefined ? { workers } : {}),
   });
-  writeJson(report);
+  const output = workers !== undefined ? report : {
+    ok: report.ok,
+    total: report.total,
+    succeeded: report.succeeded,
+    failed: report.failed,
+    results: report.results,
+  };
+  writeJson(output);
   if (!report.ok) {
     process.stderr.write(
       `Batch finished with ${report.failed} failed task(s) out of ${report.total}\n`,
@@ -692,7 +712,7 @@ function handleBatch(argv: readonly string[]): void {
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   if (argv.length === 0) {
     throw new CliUsageError(
@@ -727,7 +747,7 @@ function main(): void {
       handleValidate(argv.slice(1));
       return;
     case "render":
-      handleRender(argv.slice(1));
+      await handleRender(argv.slice(1));
       return;
     case "preset-copy":
       handlePresetCopy(argv.slice(1));
@@ -745,7 +765,7 @@ function main(): void {
       handleTune(argv.slice(1));
       return;
     case "batch":
-      handleBatch(argv.slice(1));
+      await handleBatch(argv.slice(1));
       return;
     default:
       break;
@@ -756,7 +776,7 @@ function main(): void {
     (arg) => arg === "--out" || arg === "-o" || arg.startsWith("--out="),
   );
   if (hasOutFlag || first.endsWith(".json") || first.startsWith("-")) {
-    handleRender(argv);
+    await handleRender(argv);
     return;
   }
 
@@ -766,7 +786,7 @@ function main(): void {
 }
 
 try {
-  main();
+  await main();
 } catch (err) {
   const message = err instanceof Error ? err.message : String(err);
   process.stderr.write(`${message}\n`);
