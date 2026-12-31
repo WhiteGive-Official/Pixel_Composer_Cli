@@ -1,0 +1,180 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 12,
+  "fps": 12,
+  "seed": 806,
+  "palette": ["#3B116E", "#7B2FD9", "#C57CFF", "#FFE8FF"],
+  "nodes": [
+    {
+      "id": "rim",
+      "type": "ring",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": 0.31,
+        "width": 0.1,
+        "brightness": 0.96,
+        "softness": 0.45
+      }
+    },
+    {
+      "id": "inner_mask",
+      "type": "ring",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": 0.22,
+        "width": 0.14,
+        "brightness": 0.85,
+        "softness": 0.72
+      }
+    },
+    {
+      "id": "swirl_noise",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 8,
+        "octaves": 3,
+        "persistence": 0.55,
+        "lacunarity": 2,
+        "offsetX": 0,
+        "offsetY": 0,
+        "flowX": 1,
+        "flowY": 1,
+        "loop": true,
+        "period": 4,
+        "contrast": 1.9,
+        "brightness": 1,
+        "threshold": 0.18
+      }
+    },
+    {
+      "id": "rotated_swirl",
+      "type": "transform",
+      "inputs": { "image": "swirl_noise" },
+      "params": {
+        "offsetX": 0,
+        "offsetY": 0,
+        "angle": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "linear" },
+            { "frame": 11, "value": 330 }
+          ]
+        },
+        "scaleX": 1,
+        "scaleY": 1,
+        "anchorX": 0.5,
+        "anchorY": 0.5
+      }
+    },
+    {
+      "id": "vortex",
+      "type": "mask",
+      "inputs": { "image": "rotated_swirl", "mask": "inner_mask" },
+      "params": {
+        "invert": false,
+        "strength": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "rim_warped",
+      "type": "displace",
+      "inputs": { "image": "rim", "map": "rotated_swirl" },
+      "params": {
+        "strengthX": 2.2,
+        "strengthY": 2.2
+      }
+    },
+    {
+      "id": "portal_body",
+      "type": "blend",
+      "inputs": { "base": "vortex", "layer": "rim_warped" },
+      "params": { "mode": "add", "opacity": 0.95 }
+    },
+    {
+      "id": "motes",
+      "type": "particles",
+      "params": {
+        "mode": "stream",
+        "x": 0.5,
+        "y": 0.5,
+        "emitRadius": 0.34,
+        "count": 20,
+        "direction": 0,
+        "spread": 360,
+        "speedMin": 0.35,
+        "speedMax": 0.8,
+        "gravity": 0,
+        "drag": 0.04,
+        "lifeMin": 6,
+        "lifeMax": 9,
+        "sizeMin": 0.85,
+        "sizeMax": 1.4,
+        "startFrame": 0,
+        "spawnWindow": 0,
+        "brightness": 0.9
+      }
+    },
+    {
+      "id": "hollow_guard",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": 0.16,
+        "brightness": 1,
+        "softness": 0
+      }
+    },
+    {
+      "id": "motes_ring",
+      "type": "mask",
+      "inputs": { "image": "motes", "mask": "hollow_guard" },
+      "params": {
+        "invert": true,
+        "strength": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "combined",
+      "type": "blend",
+      "inputs": { "base": "portal_body", "layer": "motes_ring" },
+      "params": { "mode": "add", "opacity": 0.9 }
+    },
+    {
+      "id": "glowed",
+      "type": "glow",
+      "inputs": { "image": "combined" },
+      "params": {
+        "radius": 2,
+        "intensity": 0.72
+      }
+    },
+    {
+      "id": "outlined",
+      "type": "outline",
+      "inputs": { "image": "glowed" },
+      "params": {
+        "width": 1,
+        "brightness": 0.14,
+        "alpha": 1,
+        "threshold": 0.28,
+        "mode": "four"
+      }
+    },
+    {
+      "id": "final",
+      "type": "colorize",
+      "inputs": { "image": "outlined" },
+      "params": {
+        "mode": "dither",
+        "gamma": 1.0,
+        "alphaThreshold": 0.24
+      }
+    }
+  ],
+  "output": "final"
+}

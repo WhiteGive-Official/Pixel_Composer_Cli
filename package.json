@@ -1,0 +1,29 @@
+{
+  "name": "pixelfx",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lightweight deterministic CPU pixel-art VFX node engine for AI agents",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "list": "node src/cli.ts list",
+    "describe": "node src/cli.ts describe",
+    "validate": "node src/cli.ts validate",
+    "render": "node src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "omggif": "^1.0.10",
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/omggif": "^1.0.5",
+    "@types/pngjs": "^6.0.5",
+    "typescript": "^5.9.3"
+  }
+}

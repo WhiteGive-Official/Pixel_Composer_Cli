@@ -1,0 +1,765 @@
+import fs from "node:fs";
+import path from "node:path";
+import { decodePngFile } from "./assets.ts";
+import { exportArtifacts } from "./export.ts";
+import type { ExportResult } from "./export.ts";
+import { analyzeFrames, autoTuneRecipe, renderPreview } from "./inspect.ts";
+import type { AnalysisReport, PreviewResult, TuneOptions, TuneResult } from "./inspect.ts";
+import type { DecodedAsset } from "./nodes/index.ts";
+import { describeNode, getNodeSpec, listNodeTypes } from "./nodes/index.ts";
+import { getPresetMeta, loadRawPreset, searchPresets } from "./presets.ts";
+import { RecipeValidationError, getCompiledGraph, parseRecipe } from "./recipe.ts";
+import type { GraphRecipe, Recipe } from "./recipe.ts";
+import { renderFrames } from "./render.ts";
+import {
+  PathBoundaryError,
+  isPathInside,
+  resolveSafeReadPath,
+  resolveSafeWritePath,
+  rewriteRelativePath,
+} from "./security.ts";
+
+export interface RootOptions {
+  readonly workRoot?: string;
+  readonly outRoot?: string;
+}
+
+export function assertFileDoesNotClobberInputs(
+  targetPath: string,
+  protectedFiles: readonly string[],
+  displayPath: string = targetPath,
+): void {
+  const targetNorm = normPath(targetPath);
+  for (const inputFile of protectedFiles) {
+    if (normPath(inputFile) === targetNorm) {
+      throw new Error(
+        `Refusing to overwrite input file "${displayPath}"`,
+      );
+    }
+  }
+}
+
+export interface RecipeOverrides {
+  readonly seed?: number;
+  readonly palette?: readonly string[];
+  readonly fps?: number;
+  readonly frames?: number;
+  readonly size?: number;
+  readonly nodeParams?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+}
+
+export interface VariantSpec {
+  readonly name: string;
+  readonly overrides: RecipeOverrides;
+}
+
+export interface BatchTaskSpec {
+  readonly id: string;
+  readonly recipe: string;
+  readonly outDir: string;
+  readonly overrides?: RecipeOverrides;
+  readonly overwrite?: boolean;
+}
+
+export interface BatchTaskResult {
+  readonly id: string;
+  readonly status: "ok" | "error";
+  readonly outDir: string;
+  readonly files?: {
+    readonly preview: string;
+    readonly spritesheet: string;
+    readonly metadata: string;
+    readonly frames: readonly string[];
+  };
+  readonly error?: string;
+}
+
+export interface BatchReport {
+  readonly ok: boolean;
+  readonly total: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly BatchTaskResult[];
+}
+
+export const BATCH_LIMITS = {
+  minTasks: 1,
+  maxTasks: 32,
+} as const;
+
+const ALLOWED_OVERRIDE_KEYS = new Set([
+  "seed",
+  "palette",
+  "fps",
+  "frames",
+  "size",
+  "nodeParams",
+]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function normPath(p: string): string {
+  const abs = path.resolve(p);
+  return process.platform === "win32" ? abs.toLowerCase() : abs;
+}
+
+export function listCatalog(options?: {
+  readonly query?: string;
+  readonly loop?: boolean;
+}) {
+  const nodes = listNodeTypes().map((spec) => ({
+    type: spec.type,
+    summary: spec.summary,
+    inputs: spec.inputs.map((p) => p.name),
+    params: spec.params.map((p) => p.name),
+  }));
+  const presets = searchPresets(options).map((p) => ({
+    name: p.name,
+    path: p.path,
+    loop: p.loop,
+    summary: p.summary,
+    tags: [...p.tags],
+  }));
+  return {
+    effects: ["shockwave", "graph"] as const,
+    nodes,
+    presets,
+  };
+}
+
+export function describeNodeType(type: string) {
+  const spec = getNodeSpec(type);
+  if (!spec) {
+    const valid = listNodeTypes()
+      .map((n) => n.type)
+      .join(", ");
+    throw new Error(`Unknown node type "${type}". Available nodes: ${valid}`);
+  }
+  return describeNode(spec);
+}
+
+export function loadRawRecipeFile(
+  recipePath: string,
+  baseDir: string,
+  opts?: RootOptions,
+): {
+  readonly resolvedPath: string;
+  readonly recipeDir: string;
+  readonly raw: Record<string, unknown>;
+} {
+  let resolvedPath: string;
+  try {
+    resolvedPath = resolveSafeReadPath(recipePath, baseDir, opts?.workRoot);
+  } catch (err) {
+    const detail = err instanceof PathBoundaryError ? err.message : String(err);
+    throw new Error(`Failed to resolve recipe file "${recipePath}": ${detail}`);
+  }
+
+  let text: string;
+  try {
+    text = fs.readFileSync(resolvedPath, "utf8");
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to read recipe file "${recipePath}": ${detail}`);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to parse recipe JSON "${recipePath}": ${detail}`);
+  }
+
+  if (!isPlainObject(parsed)) {
+    throw new Error(`Recipe "${recipePath}" validation failed: recipe must be a JSON object`);
+  }
+
+  return {
+    resolvedPath,
+    recipeDir: path.dirname(resolvedPath),
+    raw: parsed,
+  };
+}
+
+export function preloadRecipeAssets(
+  recipe: Recipe,
+  baseDir: string,
+  workRoot?: string,
+): {
+  readonly assets: ReadonlyMap<string, DecodedAsset>;
+  readonly assetPaths: readonly string[];
+} {
+  const assets = new Map<string, DecodedAsset>();
+  if (recipe.effect !== "graph") {
+    return { assets, assetPaths: [] };
+  }
+
+  const compiled = getCompiledGraph(recipe);
+  const pathCache = new Map<string, DecodedAsset>();
+  const resolvedPaths = new Set<string>();
+
+  for (const node of compiled.reachableOrder) {
+    if (node.type !== "png") continue;
+    const rawPath = node.params.path;
+    if (typeof rawPath !== "string" || !rawPath.trim()) {
+      throw new Error(
+        `Invalid PNG path on node "${node.id}" at params.path`,
+      );
+    }
+    const location = `node "${node.id}" params.path`;
+    const decoded = decodePngFile(
+      rawPath,
+      baseDir,
+      location,
+      workRoot,
+      pathCache,
+    );
+    assets.set(node.id, decoded.asset);
+    resolvedPaths.add(decoded.resolvedPath);
+  }
+
+  return {
+    assets,
+    assetPaths: Array.from(resolvedPaths),
+  };
+}
+
+export function validateRecipeValue(
+  raw: unknown,
+  label: string,
+  baseDir: string,
+  opts?: RootOptions,
+): {
+  readonly recipe: Recipe;
+  readonly assets: ReadonlyMap<string, DecodedAsset>;
+  readonly assetPaths: readonly string[];
+  readonly reachableNodeCount?: number;
+} {
+  let recipe: Recipe;
+  try {
+    recipe = parseRecipe(raw);
+  } catch (err) {
+    if (err instanceof RecipeValidationError) {
+      throw new Error(`Recipe "${label}" validation failed: ${err.issues.join("; ")}`);
+    }
+    throw err;
+  }
+
+  const { assets, assetPaths } = preloadRecipeAssets(
+    recipe,
+    baseDir,
+    opts?.workRoot,
+  );
+
+  if (recipe.effect === "graph") {
+    const compiled = getCompiledGraph(recipe as GraphRecipe);
+    return {
+      recipe,
+      assets,
+      assetPaths,
+      reachableNodeCount: compiled.reachableOrder.length,
+    };
+  }
+  return { recipe, assets, assetPaths };
+}
+
+function assertOutputDoesNotClobberInputs(
+  outDirResolved: string,
+  protectedFiles: readonly string[],
+  recipe: Recipe,
+): void {
+  const protectedSet = new Set(protectedFiles.map(normPath));
+  const candidateFiles = [
+    path.join(outDirResolved, "preview.gif"),
+    path.join(outDirResolved, "spritesheet.png"),
+    path.join(outDirResolved, "metadata.json"),
+  ];
+  const digits = Math.max(2, String(Math.max(0, recipe.frames - 1)).length);
+  for (let i = 0; i < recipe.frames; i++) {
+    candidateFiles.push(
+      path.join(outDirResolved, "frames", `${String(i).padStart(digits, "0")}.png`),
+    );
+  }
+  for (const file of candidateFiles) {
+    if (protectedSet.has(normPath(file))) {
+      throw new Error(
+        `Refusing to overwrite input file "${file}" with rendered output`,
+      );
+    }
+  }
+}
+
+function assertNoExistingArtifacts(outDirResolved: string, recipe: Recipe): void {
+  const candidateFiles = [
+    path.join(outDirResolved, "preview.gif"),
+    path.join(outDirResolved, "spritesheet.png"),
+    path.join(outDirResolved, "metadata.json"),
+  ];
+  const digits = Math.max(2, String(Math.max(0, recipe.frames - 1)).length);
+  for (let i = 0; i < recipe.frames; i++) {
+    candidateFiles.push(
+      path.join(outDirResolved, "frames", `${String(i).padStart(digits, "0")}.png`),
+    );
+  }
+  for (const file of candidateFiles) {
+    if (fs.existsSync(file)) {
+      throw new Error(
+        `Refusing to overwrite existing output artifact "${file}" without overwrite=true`,
+      );
+    }
+  }
+}
+
+export function renderValidatedToDir(
+  recipe: Recipe,
+  assets: ReadonlyMap<string, DecodedAsset>,
+  outDir: string,
+  baseDir: string,
+  options?: {
+    readonly outRoot?: string;
+    readonly protectedFiles?: readonly string[];
+    readonly allowOverwrite?: boolean;
+  },
+): ExportResult {
+  const resolvedOut = resolveSafeWritePath(outDir, baseDir, options?.outRoot);
+  if (options?.protectedFiles && options.protectedFiles.length > 0) {
+    assertOutputDoesNotClobberInputs(resolvedOut, options.protectedFiles, recipe);
+  }
+  if (options?.allowOverwrite === false) {
+    assertNoExistingArtifacts(resolvedOut, recipe);
+  }
+
+  const frameBuffers = renderFrames(recipe, assets);
+  try {
+    const exported = exportArtifacts(recipe, frameBuffers, resolvedOut);
+    const displayDir = outDir.replace(/\\/g, "/");
+    return {
+      outDir: displayDir,
+      preview: path.posix.join(displayDir, "preview.gif"),
+      spritesheet: path.posix.join(displayDir, "spritesheet.png"),
+      metadata: path.posix.join(displayDir, "metadata.json"),
+      frames: exported.frames.map((f) =>
+        path.posix.join(displayDir, "frames", path.basename(f)),
+      ),
+    };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to write output artifacts to "${outDir}": ${detail}`);
+  }
+}
+
+export function rewritePngNodePaths(
+  rawRecipe: Record<string, unknown>,
+  fromDir: string,
+  toDir: string,
+): Record<string, unknown> {
+  const cloned = structuredClone(rawRecipe) as Record<string, unknown>;
+  if (cloned.effect !== "graph" || !Array.isArray(cloned.nodes)) {
+    return cloned;
+  }
+  for (const node of cloned.nodes as Array<Record<string, unknown>>) {
+    if (node.type !== "png" || !isPlainObject(node.params)) continue;
+    if (typeof node.params.path === "string" && node.params.path.trim() !== "") {
+      node.params.path = rewriteRelativePath(node.params.path, fromDir, toDir);
+    }
+  }
+  return cloned;
+}
+
+export function applyRecipeOverrides(
+  rawRecipe: Record<string, unknown>,
+  overrides: RecipeOverrides,
+  options?: {
+    readonly sourceDir?: string;
+    readonly targetDir?: string;
+  },
+): Record<string, unknown> {
+  if (!isPlainObject(overrides)) {
+    throw new Error("overrides must be an object");
+  }
+  for (const key of Object.keys(overrides)) {
+    if (!ALLOWED_OVERRIDE_KEYS.has(key)) {
+      throw new Error(`Unknown override field "${key}"`);
+    }
+  }
+
+  const cloned = structuredClone(rawRecipe) as Record<string, unknown>;
+
+  if (overrides.seed !== undefined) cloned.seed = overrides.seed;
+  if (overrides.palette !== undefined) {
+    cloned.palette = Array.isArray(overrides.palette)
+      ? [...overrides.palette]
+      : overrides.palette;
+  }
+  if (overrides.fps !== undefined) cloned.fps = overrides.fps;
+  if (overrides.frames !== undefined) cloned.frames = overrides.frames;
+  if (overrides.size !== undefined) cloned.size = overrides.size;
+
+  if (overrides.nodeParams !== undefined) {
+    if (cloned.effect !== "graph" || !Array.isArray(cloned.nodes)) {
+      throw new Error("nodeParams override is only supported on graph recipes");
+    }
+    if (!isPlainObject(overrides.nodeParams)) {
+      throw new Error("overrides.nodeParams must be an object mapping nodeId -> params");
+    }
+    const nodeMap = new Map<string, Record<string, unknown>>();
+    for (const node of cloned.nodes as Array<Record<string, unknown>>) {
+      if (typeof node.id === "string") {
+        nodeMap.set(node.id, node);
+      }
+    }
+    for (const [nodeId, paramPatch] of Object.entries(overrides.nodeParams)) {
+      const target = nodeMap.get(nodeId);
+      if (!target) {
+        throw new Error(`Override targets unknown node id "${nodeId}"`);
+      }
+      if (!isPlainObject(paramPatch)) {
+        throw new Error(`overrides.nodeParams.${nodeId} must be an object`);
+      }
+      const existing = isPlainObject(target.params) ? target.params : {};
+      target.params = { ...existing, ...structuredClone(paramPatch) };
+    }
+  }
+
+  // Validate before returning (and rewrite relative PNG paths if destination directory differs).
+  parseRecipe(cloned);
+  if (
+    options?.sourceDir &&
+    options?.targetDir &&
+    normPath(options.sourceDir) !== normPath(options.targetDir)
+  ) {
+    return rewritePngNodePaths(cloned, options.sourceDir, options.targetDir);
+  }
+  return cloned;
+}
+
+export function copyPresetToFile(
+  name: string,
+  destPath: string,
+  baseDir: string,
+  options?: {
+    readonly outRoot?: string;
+    readonly overwrite?: boolean;
+  },
+): { readonly name: string; readonly path: string; readonly loop: boolean } {
+  const { meta, raw } = loadRawPreset(name);
+  parseRecipe(raw);
+
+  const resolvedDest = resolveSafeWritePath(destPath, baseDir, options?.outRoot);
+  if (fs.existsSync(resolvedDest) && !options?.overwrite) {
+    throw new Error(
+      `Refusing to overwrite existing file "${destPath}" without overwrite=true`,
+    );
+  }
+  fs.mkdirSync(path.dirname(resolvedDest), { recursive: true });
+  fs.writeFileSync(resolvedDest, `${JSON.stringify(raw, null, 2)}\n`, "utf8");
+  return {
+    name: meta.name,
+    path: resolvedDest,
+    loop: meta.loop,
+  };
+}
+
+export function generateVariantsToDir(
+  sourceRaw: Record<string, unknown>,
+  specs: readonly VariantSpec[],
+  sourceDir: string,
+  outDir: string,
+  baseDir: string,
+  options?: {
+    readonly workRoot?: string;
+    readonly outRoot?: string;
+    readonly overwrite?: boolean;
+    readonly protectedFiles?: readonly string[];
+  },
+): readonly { readonly name: string; readonly path: string; readonly seed: unknown; readonly palette: unknown }[] {
+  if (!Array.isArray(specs) || specs.length === 0 || specs.length > 32) {
+    throw new Error("variants list must contain between 1 and 32 entries");
+  }
+
+  const resolvedDir = resolveSafeWritePath(outDir, baseDir, options?.outRoot);
+  const seenNames = new Set<string>();
+  const prepared: Array<{
+    name: string;
+    dest: string;
+    raw: Record<string, unknown>;
+  }> = [];
+
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]!;
+    if (
+      !isPlainObject(spec) ||
+      typeof spec.name !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(spec.name)
+    ) {
+      throw new Error(
+        `variants[${i}].name must match /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/`,
+      );
+    }
+    if (seenNames.has(spec.name)) {
+      throw new Error(`Duplicate variant name "${spec.name}"`);
+    }
+    seenNames.add(spec.name);
+
+    const dest = resolveSafeWritePath(
+      path.join(resolvedDir, `${spec.name}.json`),
+      resolvedDir,
+      options?.outRoot,
+    );
+    const derived = applyRecipeOverrides(sourceRaw, spec.overrides ?? {}, {
+      sourceDir,
+      targetDir: resolvedDir,
+    });
+    // Validate PNG assets resolve cleanly from the destination directory too.
+    const validatedVariant = validateRecipeValue(derived, spec.name, resolvedDir, {
+      ...(options?.workRoot !== undefined ? { workRoot: options.workRoot } : {}),
+    });
+    const protectedList = [
+      ...(options?.protectedFiles ?? []),
+      ...validatedVariant.assetPaths,
+    ];
+    assertFileDoesNotClobberInputs(dest, protectedList, dest);
+    if (fs.existsSync(dest) && !options?.overwrite) {
+      throw new Error(
+        `Refusing to overwrite existing variant file "${dest}" without overwrite=true`,
+      );
+    }
+
+    prepared.push({ name: spec.name, dest, raw: derived });
+  }
+
+  fs.mkdirSync(resolvedDir, { recursive: true });
+  const results = [];
+  for (const item of prepared) {
+    fs.writeFileSync(item.dest, `${JSON.stringify(item.raw, null, 2)}\n`, "utf8");
+    results.push({
+      name: item.name,
+      path: item.dest,
+      seed: item.raw.seed,
+      palette: item.raw.palette,
+    });
+  }
+  return results;
+}
+
+export function runBatchManifest(
+  manifestRaw: unknown,
+  manifestDir: string,
+  opts?: RootOptions & {
+    readonly outBaseDir?: string;
+    readonly protectedFiles?: readonly string[];
+  },
+): BatchReport {
+  if (!isPlainObject(manifestRaw) || !Array.isArray(manifestRaw.tasks)) {
+    throw new Error('Batch manifest must be an object with a "tasks" array');
+  }
+  const tasks = manifestRaw.tasks as unknown[];
+  if (tasks.length < BATCH_LIMITS.minTasks || tasks.length > BATCH_LIMITS.maxTasks) {
+    throw new Error(
+      `Batch manifest tasks count (${tasks.length}) must be between ${BATCH_LIMITS.minTasks} and ${BATCH_LIMITS.maxTasks}`,
+    );
+  }
+
+  const outBaseDir = opts?.outBaseDir ?? manifestDir;
+
+  // Preflight check: unique ids, unique non-nested resolved outDirs, valid types.
+  const seenIds = new Set<string>();
+  const seenOutDirs: Array<{ readonly id: string; readonly outDir: string; readonly resolved: string }> = [];
+  const parsedTasks: BatchTaskSpec[] = [];
+
+  for (let i = 0; i < tasks.length; i++) {
+    const rawTask = tasks[i];
+    if (!isPlainObject(rawTask)) {
+      throw new Error(`tasks[${i}] must be an object`);
+    }
+    const id = rawTask.id;
+    const recipe = rawTask.recipe;
+    const outDir = rawTask.outDir;
+    if (typeof id !== "string" || !id.trim()) {
+      throw new Error(`tasks[${i}].id must be a non-empty string`);
+    }
+    if (seenIds.has(id)) {
+      throw new Error(`Duplicate batch task id "${id}"`);
+    }
+    seenIds.add(id);
+
+    if (typeof recipe !== "string" || !recipe.trim()) {
+      throw new Error(`tasks[${i}].recipe (id "${id}") must be a non-empty string`);
+    }
+    if (typeof outDir !== "string" || !outDir.trim()) {
+      throw new Error(`tasks[${i}].outDir (id "${id}") must be a non-empty string`);
+    }
+    for (const key of Object.keys(rawTask)) {
+      if (!["id", "recipe", "outDir", "overrides", "overwrite"].includes(key)) {
+        throw new Error(`Unknown field tasks[${i}].${key} (id "${id}")`);
+      }
+    }
+
+    const resolvedOut = resolveSafeWritePath(outDir, outBaseDir, opts?.outRoot);
+    for (const prev of seenOutDirs) {
+      if (normPath(resolvedOut) === normPath(prev.resolved)) {
+        throw new Error(
+          `Duplicate batch output directory "${outDir}" on task "${id}" (conflicts with "${prev.id}")`,
+        );
+      }
+      if (
+        isPathInside(resolvedOut, prev.resolved) ||
+        isPathInside(prev.resolved, resolvedOut)
+      ) {
+        throw new Error(
+          `Nested batch output directory "${outDir}" on task "${id}" overlaps with "${prev.outDir}" on task "${prev.id}"`,
+        );
+      }
+    }
+    seenOutDirs.push({ id, outDir, resolved: resolvedOut });
+
+    parsedTasks.push({
+      id,
+      recipe,
+      outDir,
+      ...(rawTask.overrides !== undefined
+        ? { overrides: rawTask.overrides as RecipeOverrides }
+        : {}),
+      ...(rawTask.overwrite === true ? { overwrite: true } : {}),
+    });
+  }
+
+  // Preflight all tasks first so cross-task input files (recipes + PNG assets) are protected globally
+  // while still allowing partial failure when an individual task has a bad/missing recipe.
+  const allProtectedFiles = new Set<string>(opts?.protectedFiles ?? []);
+  const preparedTasks: Array<{
+    readonly task: BatchTaskSpec;
+    readonly loaded?: ReturnType<typeof loadRawRecipeFile>;
+    readonly validated?: ReturnType<typeof validateRecipeValue>;
+    readonly error?: string;
+  }> = [];
+
+  for (const task of parsedTasks) {
+    try {
+      const candidateRecipePath = resolveSafeReadPath(
+        task.recipe,
+        manifestDir,
+        opts?.workRoot,
+      );
+      allProtectedFiles.add(candidateRecipePath);
+      const loaded = loadRawRecipeFile(task.recipe, manifestDir, opts);
+      allProtectedFiles.add(loaded.resolvedPath);
+      const effectiveRaw = task.overrides
+        ? applyRecipeOverrides(loaded.raw, task.overrides)
+        : loaded.raw;
+      const validated = validateRecipeValue(
+        effectiveRaw,
+        task.recipe,
+        loaded.recipeDir,
+        opts,
+      );
+      for (const assetPath of validated.assetPaths) {
+        allProtectedFiles.add(assetPath);
+      }
+      preparedTasks.push({ task, loaded, validated });
+    } catch (err) {
+      preparedTasks.push({
+        task,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  const protectedList = Array.from(allProtectedFiles);
+  const results: BatchTaskResult[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  for (const entry of preparedTasks) {
+    const { task } = entry;
+    if (entry.error !== undefined || !entry.loaded || !entry.validated) {
+      failed++;
+      results.push({
+        id: task.id,
+        status: "error",
+        outDir: task.outDir,
+        error: entry.error ?? "Unknown batch preparation error",
+      });
+      continue;
+    }
+    try {
+      const exported = renderValidatedToDir(
+        entry.validated.recipe,
+        entry.validated.assets,
+        task.outDir,
+        outBaseDir,
+        {
+          ...(opts?.outRoot !== undefined ? { outRoot: opts.outRoot } : {}),
+          protectedFiles: protectedList,
+          allowOverwrite: task.overwrite === true,
+        },
+      );
+      succeeded++;
+      results.push({
+        id: task.id,
+        status: "ok",
+        outDir: exported.outDir,
+        files: {
+          preview: exported.preview,
+          spritesheet: exported.spritesheet,
+          metadata: exported.metadata,
+          frames: exported.frames,
+        },
+      });
+    } catch (err) {
+      failed++;
+      results.push({
+        id: task.id,
+        status: "error",
+        outDir: task.outDir,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return {
+    ok: failed === 0,
+    total: parsedTasks.length,
+    succeeded,
+    failed,
+    results,
+  };
+}
+
+export function previewRecipe(
+  recipe: Recipe,
+  assets: ReadonlyMap<string, DecodedAsset>,
+  options?: {
+    readonly frames?: string | readonly number[];
+    readonly scale?: number;
+    readonly layout?: "sheet" | "single";
+    readonly background?: "dark" | "transparent";
+  },
+): PreviewResult {
+  return renderPreview(recipe, assets, options);
+}
+
+export function analyzeRecipe(
+  recipe: Recipe,
+  assets: ReadonlyMap<string, DecodedAsset>,
+  frameSpec?: string | readonly number[],
+): AnalysisReport {
+  return analyzeFrames(recipe, assets, frameSpec);
+}
+
+export function tuneRecipe(
+  rawRecipe: Record<string, unknown>,
+  assets: ReadonlyMap<string, DecodedAsset>,
+  options: TuneOptions,
+): TuneResult {
+  return autoTuneRecipe(rawRecipe, assets, options);
+}
+
+export { getPresetMeta };

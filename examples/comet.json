@@ -1,0 +1,254 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 14,
+  "fps": 16,
+  "seed": 77,
+  "palette": ["#8A3010", "#E87A18", "#FFD24C", "#FFF9DE"],
+  "nodes": [
+    {
+      "id": "head",
+      "type": "circle",
+      "params": {
+        "cx": {
+          "keyframes": [
+            { "frame": 0, "value": 0.34, "easing": "linear" },
+            { "frame": 13, "value": 0.77 }
+          ]
+        },
+        "cy": {
+          "keyframes": [
+            { "frame": 0, "value": 0.66, "easing": "linear" },
+            { "frame": 13, "value": 0.23 }
+          ]
+        },
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.112, "easing": "easeInOut" },
+            { "frame": 7, "value": 0.125, "easing": "easeInOut" },
+            { "frame": 13, "value": 0.112 }
+          ]
+        },
+        "brightness": 1,
+        "softness": 0.62
+      }
+    },
+    {
+      "id": "tail1",
+      "type": "circle",
+      "params": {
+        "cx": {
+          "keyframes": [
+            { "frame": 0, "value": 0.295, "easing": "linear" },
+            { "frame": 13, "value": 0.71 }
+          ]
+        },
+        "cy": {
+          "keyframes": [
+            { "frame": 0, "value": 0.705, "easing": "linear" },
+            { "frame": 13, "value": 0.29 }
+          ]
+        },
+        "radius": 0.105,
+        "brightness": 0.84,
+        "softness": 0.72
+      }
+    },
+    {
+      "id": "tail2",
+      "type": "circle",
+      "params": {
+        "cx": {
+          "keyframes": [
+            { "frame": 0, "value": 0.255, "easing": "linear" },
+            { "frame": 13, "value": 0.65 }
+          ]
+        },
+        "cy": {
+          "keyframes": [
+            { "frame": 0, "value": 0.745, "easing": "linear" },
+            { "frame": 13, "value": 0.35 }
+          ]
+        },
+        "radius": 0.098,
+        "brightness": 0.64,
+        "softness": 0.8
+      }
+    },
+    {
+      "id": "tail3",
+      "type": "circle",
+      "params": {
+        "cx": {
+          "keyframes": [
+            { "frame": 0, "value": 0.22, "easing": "linear" },
+            { "frame": 13, "value": 0.59 }
+          ]
+        },
+        "cy": {
+          "keyframes": [
+            { "frame": 0, "value": 0.78, "easing": "linear" },
+            { "frame": 13, "value": 0.41 }
+          ]
+        },
+        "radius": 0.09,
+        "brightness": 0.46,
+        "softness": 0.88
+      }
+    },
+    {
+      "id": "tail4",
+      "type": "circle",
+      "params": {
+        "cx": {
+          "keyframes": [
+            { "frame": 0, "value": 0.19, "easing": "linear" },
+            { "frame": 13, "value": 0.53 }
+          ]
+        },
+        "cy": {
+          "keyframes": [
+            { "frame": 0, "value": 0.81, "easing": "linear" },
+            { "frame": 13, "value": 0.47 }
+          ]
+        },
+        "radius": 0.082,
+        "brightness": 0.3,
+        "softness": 0.94
+      }
+    },
+    {
+      "id": "t12",
+      "type": "blend",
+      "inputs": {
+        "base": "tail2",
+        "layer": "tail1"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "t34",
+      "type": "blend",
+      "inputs": {
+        "base": "tail4",
+        "layer": "tail3"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "tail_body",
+      "type": "blend",
+      "inputs": {
+        "base": "t34",
+        "layer": "t12"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.95
+      }
+    },
+    {
+      "id": "ember_noise",
+      "type": "noise",
+      "params": {
+        "scale": 5,
+        "offsetX": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "linear" },
+            { "frame": 13, "value": -20 }
+          ]
+        },
+        "offsetY": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "linear" },
+            { "frame": 13, "value": 20 }
+          ]
+        },
+        "contrast": 1.65,
+        "brightness": 0.9,
+        "threshold": 0.14
+      }
+    },
+    {
+      "id": "tail_embers",
+      "type": "mask",
+      "inputs": {
+        "image": "ember_noise",
+        "mask": "tail_body"
+      },
+      "params": {
+        "invert": false,
+        "strength": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "tail_fx",
+      "type": "blend",
+      "inputs": {
+        "base": "tail_body",
+        "layer": "tail_embers"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.55
+      }
+    },
+    {
+      "id": "comet_raw",
+      "type": "blend",
+      "inputs": {
+        "base": "tail_fx",
+        "layer": "head"
+      },
+      "params": {
+        "mode": "normal",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "glowed",
+      "type": "glow",
+      "inputs": {
+        "image": "comet_raw"
+      },
+      "params": {
+        "radius": 2,
+        "intensity": 0.85
+      }
+    },
+    {
+      "id": "outlined",
+      "type": "outline",
+      "inputs": {
+        "image": "glowed"
+      },
+      "params": {
+        "width": 1,
+        "brightness": 0.12,
+        "alpha": 1,
+        "threshold": 0.28,
+        "mode": "four"
+      }
+    },
+    {
+      "id": "final",
+      "type": "colorize",
+      "inputs": {
+        "image": "outlined"
+      },
+      "params": {
+        "mode": "dither",
+        "gamma": 1.08,
+        "alphaThreshold": 0.22
+      }
+    }
+  ],
+  "output": "final"
+}

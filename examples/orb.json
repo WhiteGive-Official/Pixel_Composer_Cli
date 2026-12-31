@@ -1,0 +1,165 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 12,
+  "fps": 12,
+  "seed": 108,
+  "palette": ["#0B4F6C", "#16B8A8", "#66FFE0", "#F2FFF9"],
+  "nodes": [
+    {
+      "id": "core",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.19, "easing": "easeInOut" },
+            { "frame": 6, "value": 0.24, "easing": "easeInOut" },
+            { "frame": 11, "value": 0.19 }
+          ]
+        },
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 0.68, "easing": "easeInOut" },
+            { "frame": 6, "value": 0.84, "easing": "easeInOut" },
+            { "frame": 11, "value": 0.68 }
+          ]
+        },
+        "softness": 0.72
+      }
+    },
+    {
+      "id": "plasma_noise",
+      "type": "noise",
+      "params": {
+        "scale": 7,
+        "offsetX": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "linear" },
+            { "frame": 11, "value": 14 }
+          ]
+        },
+        "offsetY": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "linear" },
+            { "frame": 11, "value": -10 }
+          ]
+        },
+        "contrast": 1.85,
+        "brightness": 0.95,
+        "threshold": 0.16
+      }
+    },
+    {
+      "id": "masked_plasma",
+      "type": "mask",
+      "inputs": {
+        "image": "plasma_noise",
+        "mask": "core"
+      },
+      "params": {
+        "invert": false,
+        "strength": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "orb_body",
+      "type": "blend",
+      "inputs": {
+        "base": "core",
+        "layer": "masked_plasma"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.58
+      }
+    },
+    {
+      "id": "aura_ring",
+      "type": "ring",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.24, "easing": "easeOut" },
+            { "frame": 8, "value": 0.34, "easing": "easeInOut" },
+            { "frame": 11, "value": 0.36 }
+          ]
+        },
+        "width": {
+          "keyframes": [
+            { "frame": 0, "value": 0.06, "easing": "linear" },
+            { "frame": 11, "value": 0.03 }
+          ]
+        },
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 0.85, "easing": "easeOut" },
+            { "frame": 6, "value": 0.68, "easing": "easeIn" },
+            { "frame": 11, "value": 0.22 }
+          ]
+        },
+        "softness": 0.5
+      }
+    },
+    {
+      "id": "orb_with_ring",
+      "type": "blend",
+      "inputs": {
+        "base": "orb_body",
+        "layer": "aura_ring"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "glowed",
+      "type": "glow",
+      "inputs": {
+        "image": "orb_with_ring"
+      },
+      "params": {
+        "radius": 3,
+        "intensity": {
+          "keyframes": [
+            { "frame": 0, "value": 0.65, "easing": "easeInOut" },
+            { "frame": 6, "value": 1.05, "easing": "easeInOut" },
+            { "frame": 11, "value": 0.65 }
+          ]
+        }
+      }
+    },
+    {
+      "id": "outlined",
+      "type": "outline",
+      "inputs": {
+        "image": "glowed"
+      },
+      "params": {
+        "width": 1,
+        "brightness": 0.14,
+        "alpha": 1,
+        "threshold": 0.28,
+        "mode": "four"
+      }
+    },
+    {
+      "id": "final",
+      "type": "colorize",
+      "inputs": {
+        "image": "outlined"
+      },
+      "params": {
+        "mode": "dither",
+        "gamma": 1.25,
+        "alphaThreshold": 0.24
+      }
+    }
+  ],
+  "output": "final"
+}

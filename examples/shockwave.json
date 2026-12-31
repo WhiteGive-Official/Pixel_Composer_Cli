@@ -1,0 +1,8 @@
+{
+  "effect": "shockwave",
+  "size": 64,
+  "frames": 12,
+  "fps": 16,
+  "seed": 42,
+  "palette": ["#5522CC", "#8855FF", "#66DDFF", "#FFFFFF"]
+}

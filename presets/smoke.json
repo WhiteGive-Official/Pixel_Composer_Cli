@@ -1,0 +1,189 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 14,
+  "fps": 12,
+  "seed": 402,
+  "palette": ["#2B3340", "#556070", "#8B97A8", "#CFD8E3"],
+  "nodes": [
+    {
+      "id": "puff_main",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": {
+          "keyframes": [
+            { "frame": 0, "value": 0.68, "easing": "easeOut" },
+            { "frame": 13, "value": 0.34 }
+          ]
+        },
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.14, "easing": "easeOut" },
+            { "frame": 10, "value": 0.28, "easing": "linear" },
+            { "frame": 13, "value": 0.3 }
+          ]
+        },
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 0.9, "easing": "linear" },
+            { "frame": 8, "value": 0.72, "easing": "easeIn" },
+            { "frame": 13, "value": 0.35 }
+          ]
+        },
+        "softness": 0.72
+      }
+    },
+    {
+      "id": "puff_left",
+      "type": "circle",
+      "params": {
+        "cx": {
+          "keyframes": [
+            { "frame": 0, "value": 0.44, "easing": "easeOut" },
+            { "frame": 13, "value": 0.34 }
+          ]
+        },
+        "cy": {
+          "keyframes": [
+            { "frame": 0, "value": 0.7, "easing": "easeOut" },
+            { "frame": 13, "value": 0.44 }
+          ]
+        },
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.11, "easing": "easeOut" },
+            { "frame": 13, "value": 0.21 }
+          ]
+        },
+        "brightness": 0.74,
+        "softness": 0.8
+      }
+    },
+    {
+      "id": "puff_right",
+      "type": "circle",
+      "params": {
+        "cx": {
+          "keyframes": [
+            { "frame": 0, "value": 0.56, "easing": "easeOut" },
+            { "frame": 13, "value": 0.66 }
+          ]
+        },
+        "cy": {
+          "keyframes": [
+            { "frame": 0, "value": 0.69, "easing": "easeOut" },
+            { "frame": 13, "value": 0.42 }
+          ]
+        },
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.1, "easing": "easeOut" },
+            { "frame": 13, "value": 0.2 }
+          ]
+        },
+        "brightness": 0.78,
+        "softness": 0.78
+      }
+    },
+    {
+      "id": "sides",
+      "type": "blend",
+      "inputs": { "base": "puff_left", "layer": "puff_right" },
+      "params": { "mode": "add", "opacity": 0.85 }
+    },
+    {
+      "id": "cloud_base",
+      "type": "blend",
+      "inputs": { "base": "puff_main", "layer": "sides" },
+      "params": { "mode": "add", "opacity": 0.75 }
+    },
+    {
+      "id": "billow_map",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 10,
+        "octaves": 3,
+        "persistence": 0.55,
+        "lacunarity": 2,
+        "offsetX": 0,
+        "offsetY": 0,
+        "flowX": 0.3,
+        "flowY": 1.1,
+        "loop": false,
+        "period": 8,
+        "contrast": 1.5,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "warped_smoke",
+      "type": "displace",
+      "inputs": { "image": "cloud_base", "map": "billow_map" },
+      "params": {
+        "strengthX": 4.5,
+        "strengthY": 4.5
+      }
+    },
+    {
+      "id": "erode_map",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 9,
+        "octaves": 3,
+        "persistence": 0.55,
+        "lacunarity": 2,
+        "offsetX": 14,
+        "offsetY": -8,
+        "flowX": 0,
+        "flowY": 0,
+        "loop": false,
+        "period": 8,
+        "contrast": 1.4,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "dissolved",
+      "type": "dissolve",
+      "inputs": { "image": "warped_smoke", "map": "erode_map" },
+      "params": {
+        "progress": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "easeIn" },
+            { "frame": 5, "value": 0.14, "easing": "linear" },
+            { "frame": 11, "value": 0.62, "easing": "easeIn" },
+            { "frame": 13, "value": 0.84 }
+          ]
+        },
+        "edgeWidth": 0,
+        "edgeBrightness": 0.2
+      }
+    },
+    {
+      "id": "outlined",
+      "type": "outline",
+      "inputs": { "image": "dissolved" },
+      "params": {
+        "width": 1,
+        "brightness": 0.12,
+        "alpha": 1,
+        "threshold": 0.22,
+        "mode": "four"
+      }
+    },
+    {
+      "id": "final",
+      "type": "colorize",
+      "inputs": { "image": "outlined" },
+      "params": {
+        "mode": "dither",
+        "gamma": 1.05,
+        "alphaThreshold": 0.22
+      }
+    }
+  ],
+  "output": "final"
+}

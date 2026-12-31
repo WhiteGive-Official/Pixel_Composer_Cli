@@ -1,0 +1,155 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 14,
+  "fps": 16,
+  "seed": 604,
+  "palette": ["#4A1812", "#C94318", "#FFA824", "#FFF5CC"],
+  "nodes": [
+    {
+      "id": "blast_core",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.14, "easing": "easeOut" },
+            { "frame": 3, "value": 0.34, "easing": "easeOut" },
+            { "frame": 8, "value": 0.29, "easing": "easeIn" },
+            { "frame": 13, "value": 0.12 }
+          ]
+        },
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 1, "easing": "linear" },
+            { "frame": 3, "value": 0.96, "easing": "easeOut" },
+            { "frame": 8, "value": 0.62, "easing": "easeIn" },
+            { "frame": 13, "value": 0.36 }
+          ]
+        },
+        "softness": 0.65
+      }
+    },
+    {
+      "id": "blast_noise",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 8,
+        "octaves": 3,
+        "persistence": 0.55,
+        "lacunarity": 2,
+        "offsetX": 0,
+        "offsetY": 0,
+        "flowX": 0.4,
+        "flowY": -0.6,
+        "loop": false,
+        "period": 8,
+        "contrast": 1.6,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "turbulent",
+      "type": "displace",
+      "inputs": { "image": "blast_core", "map": "blast_noise" },
+      "params": {
+        "strengthX": 6,
+        "strengthY": 6
+      }
+    },
+    {
+      "id": "dissolved",
+      "type": "dissolve",
+      "inputs": { "image": "turbulent", "map": "blast_noise" },
+      "params": {
+        "progress": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "step" },
+            { "frame": 3, "value": 0.06, "easing": "easeIn" },
+            { "frame": 9, "value": 0.48, "easing": "easeIn" },
+            { "frame": 13, "value": 0.74 }
+          ]
+        },
+        "edgeWidth": 0.08,
+        "edgeBrightness": 0.95
+      }
+    },
+    {
+      "id": "debris",
+      "type": "particles",
+      "params": {
+        "mode": "burst",
+        "x": 0.5,
+        "y": 0.5,
+        "emitRadius": 0.06,
+        "count": 26,
+        "direction": -90,
+        "spread": 360,
+        "speedMin": 1.3,
+        "speedMax": 3.0,
+        "gravity": 0.32,
+        "drag": 0.09,
+        "lifeMin": 9,
+        "lifeMax": 14,
+        "sizeMin": 1.3,
+        "sizeMax": 2.5,
+        "startFrame": 1,
+        "spawnWindow": 2,
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "step" },
+            { "frame": 1, "value": 1, "easing": "easeOut" },
+            { "frame": 10, "value": 0.82, "easing": "easeIn" },
+            { "frame": 13, "value": 0.62 }
+          ]
+        }
+      }
+    },
+    {
+      "id": "combined",
+      "type": "blend",
+      "inputs": { "base": "dissolved", "layer": "debris" },
+      "params": { "mode": "add", "opacity": 1 }
+    },
+    {
+      "id": "glowed",
+      "type": "glow",
+      "inputs": { "image": "combined" },
+      "params": {
+        "radius": 2,
+        "intensity": {
+          "keyframes": [
+            { "frame": 0, "value": 0.9, "easing": "easeOut" },
+            { "frame": 4, "value": 0.75, "easing": "easeIn" },
+            { "frame": 13, "value": 0.1 }
+          ]
+        }
+      }
+    },
+    {
+      "id": "outlined",
+      "type": "outline",
+      "inputs": { "image": "glowed" },
+      "params": {
+        "width": 1,
+        "brightness": 0.1,
+        "alpha": 1,
+        "threshold": 0.25,
+        "mode": "four"
+      }
+    },
+    {
+      "id": "final",
+      "type": "colorize",
+      "inputs": { "image": "outlined" },
+      "params": {
+        "mode": "dither",
+        "gamma": 1.0,
+        "alphaThreshold": 0.24
+      }
+    }
+  ],
+  "output": "final"
+}

@@ -1,0 +1,148 @@
+# PixelFX（P3 面向 Agent 的节点引擎）
+
+[English](README.md) | 简体中文
+
+面向 AI Agent 设计的轻量级、确定性、纯 CPU 像素特效节点引擎。
+
+核心 CLI 完全基于 Node.js 24 + TypeScript 离线运行，仅依赖两个纯 JavaScript 运行时包（`pngjs`、`omggif`），无需 GameMaker、浏览器、GPU 或任何外部 API。可选且独立安装的 **stdio MCP 服务**位于 [`mcp/`](mcp/)，可分发的 **Agent Skill** 位于 [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKILL.md)。
+
+## 环境要求
+
+- Node.js `>= 24.0.0`
+- npm
+
+## 安装
+
+```bash
+# 基础 CLI 与引擎（仅 2 个运行时依赖：pngjs、omggif）
+npm install
+
+# 可选：本地 stdio MCP 适配层（依赖独立隔离安装）
+npm --prefix mcp install
+```
+
+## CLI 工作流
+
+所有命令执行成功时，均向 `stdout` 输出**且仅输出一个 JSON 对象**。执行失败时，返回非零退出码，`stdout` 保持为空，并向 `stderr` 输出可定位的错误原因。（例外：`batch` 部分失败时会返回非零退出码，**同时**在 `stdout` 输出可解析的逐项 JSON 报告，并在 `stderr` 输出简要汇总。）
+
+```bash
+# 能力发现（支持中英文关键词查询与循环筛选）
+node src/cli.ts list
+node src/cli.ts presets --query 火焰 --loop true
+node src/cli.ts describe png
+
+# 复制可编辑预设 JSON（未传 --overwrite 时拒绝覆盖已有文件）
+node src/cli.ts preset-copy fire --out output/work/my_fire.json
+
+# 校验配方与 PNG 素材（不渲染、不写盘）
+node src/cli.ts validate examples/sword_glow.json
+
+# 按需生成关键帧预览 PNG（首/中/末帧，最近邻放大）
+node src/cli.ts preview examples/sword_glow.json --out output/work/sword_preview.png --frames key --scale 3
+
+# 逐帧量化分析（覆盖率、包围盒、边距、触边与空帧）
+node src/cli.ts analyze examples/sword_glow.json --frames all
+
+# 对单个静态数值参数做确定性自动调参（绝不覆盖关键帧）
+node src/cli.ts tune <recipe.json> --node <id> --param <name> --target 0.28 --steps 9 --out output/work/tuned.json
+
+# 生成可复现的变体配方（跨目录自动重写相对 PNG 路径）
+node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --out output/work/variants
+
+# 完整渲染输出（frames/*.png、spritesheet.png、preview.gif、metadata.json）
+node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
+
+# 批量渲染清单（预检唯一 ID 与输出目录；单项失败不影响其余成功结果）
+node src/cli.ts batch examples/batch_manifest.json
+
+# 兼容旧版 P0/P1 快捷渲染入口
+npm run --silent render -- examples/shockwave.json --out output
+```
+
+### 路径语义与冲突策略
+
+- 内置预设相对于模块安装目录解析（可在任意工作目录下正常运行）。
+- CLI 命令行文件参数相对于当前工作目录（`cwd`）解析。
+- `png` 节点的 `params.path` 相对于**对应配方文件所在目录**解析。复制配方、生成变体或将调参结果另存到其他目录时，会自动重写相对 PNG 路径，使其仍指向原始素材。
+- 内置 `presets/` 目录严格只读。所有输出命令绝不清空 `--out` 中无关的已有文件，并拒绝覆盖输入配方或输入 PNG 文件（在 `batch` 中，该保护覆盖整份清单中所有任务的配方与 PNG 素材，以及清单文件自身）。
+- `preset-copy`、`variants`、`preview`、`tune --out`、`batch` 任务及 MCP `pixelfx_render` 在未传入 `--overwrite` / `overwrite: true` 时拒绝覆盖已有目标文件或产物。CLI `render` 会覆盖自身对应的输出产物（`frames/*.png`、`spritesheet.png`、`preview.gif`、`metadata.json`），同时保留无关文件，并仍拒绝覆盖输入文件或 `presets/`。
+
+### npm 脚本
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm run check` | 运行严格的 `tsc --noEmit` 类型检查及全部根项目测试 |
+| `npm --prefix mcp run check` | 对 MCP 适配层做类型检查并运行真实 stdio MCP 客户端端到端测试 |
+| `npm run list` | 等价于 `node src/cli.ts list` |
+| `npm run describe -- <type>` | 等价于 `node src/cli.ts describe <type>` |
+| `npm run validate -- <recipe.json>` | 等价于 `node src/cli.ts validate <recipe.json>` |
+
+## 可选本地 MCP 服务（`mcp/`）
+
+基于 `@modelcontextprotocol/sdk@1.32.3` 与 `zod@3.25.76` 实现，仅使用 **stdio** 传输（不开放 HTTP 端口，`stdout` 仅发送 MCP 协议消息）。
+
+### 手动启动
+
+```bash
+node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
+```
+
+`--work-root` 与 `--out-root` 在启动时即锁定，工具参数无法更改。读取限制在 `work-root` 内（执行 `realpath` 与符号链接边界校验，拒绝远程 URL），写入限制在 `out-root` 内。内置预设始终只读。
+
+### 可移植的 MCP 客户端配置示例
+
+```json
+{
+  "mcpServers": {
+    "pixelfx": {
+      "command": "node",
+      "args": [
+        "<path-to-pixelfx>/mcp/src/server.ts",
+        "--work-root",
+        "<your-workspace-dir>",
+        "--out-root",
+        "<your-output-dir>"
+      ]
+    }
+  }
+}
+```
+
+### 已暴露的 MCP 工具
+
+`pixelfx_list`、`pixelfx_describe_node`、`pixelfx_copy_preset`、`pixelfx_validate`、`pixelfx_preview`（直接返回 `image/png` 图像内容块与帧坐标映射）、`pixelfx_analyze`、`pixelfx_tune`、`pixelfx_variants`、`pixelfx_render`、`pixelfx_batch`。
+
+## Agent Skill 安装
+
+可分发的技能文件位于 [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKILL.md)。
+
+- **Codex（项目级技能）**：将 `skills/pixelfx/` 复制到 `<your-project>/.agents/skills/pixelfx/`。
+- **Claude Code（项目级技能）**：将 `skills/pixelfx/` 复制到 `<your-project>/.claude/skills/pixelfx/`。
+
+## 预设与示例
+
+| 文件 | 特效类型 | 模式 | 说明 |
+| --- | --- | --- | --- |
+| [`presets/fire.json`](presets/fire.json) | `graph` | 循环 | 暖色火焰，含卷动火舌与上升火星 |
+| [`presets/smoke.json`](presets/smoke.json) | `graph` | 一次性 | 冷灰烟团向上翻腾膨胀并溶解消散 |
+| [`presets/lightning.json`](presets/lightning.json) | `graph` | 一次性 | 蓝白分叉闪电，带瞬亮与余辉 |
+| [`presets/explosion.json`](presets/explosion.json) | `graph` | 一次性 | 实心湍流火球爆裂，带重力下坠碎屑 |
+| [`presets/slash.json`](presets/slash.json) | `graph` | 一次性 | 收尖弯月形刀光挥斩 |
+| [`presets/portal.json`](presets/portal.json) | `graph` | 循环 | 中空紫色传送门，含旋转漩涡与光点 |
+| [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | 一次性 | P0 蓝紫色魔法冲击波 |
+| [`examples/orb.json`](examples/orb.json) | `graph` | 循环 | P1 青绿色脉动能量球（体现分支复用） |
+| [`examples/comet.json`](examples/comet.json) | `graph` | 一次性 | P1 暖金色斜向拖尾彗星 |
+| [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | 循环 | P3 原创 24×24 透明道具 PNG（`examples/assets/crystal_sword.png`），叠加背后蓝光与前景粒子 |
+| [`examples/fire_variants.json`](examples/fire_variants.json) | 变体清单 | — | 苍蓝与翠绿火焰变体定义 |
+| [`examples/batch_manifest.json`](examples/batch_manifest.json) | 批量清单 | — | 批量渲染两份火焰变体与水晶剑光晕示例 |
+
+## 内置节点库（共 15 种）
+
+`circle`、`ring`、`noise`、`fractalNoise`、`particles`、`stroke`、`png`、`outline`、`glow`、`blend`、`colorize`、`mask`、`transform`、`displace`、`dissolve`。
+
+执行 `node src/cli.ts describe <type>` 可查询权威的实时端口、默认值、参数范围、单位及可动画标志。
+
+## 导出格式限制
+
+- **PNG（`frames/*.png`、`spritesheet.png`）是验收基准**，完整保留非预乘 RGBA8 色彩与半透明 alpha 通道。
+- **GIF（`preview.gif`）仅用于快速预览**：仅支持 1 位透明（alpha < 128 视为透明）、256 色调色板（索引 0 保留为透明色）以及 10ms 为单位的帧延迟量化。

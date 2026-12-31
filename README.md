@@ -1,0 +1,148 @@
+# PixelFX (P3 Agent-Ready Node Engine)
+
+English | [简体中文](README.zh-CN.md)
+
+Lightweight, deterministic, CPU-only pixel-art VFX node engine designed for AI agents.
+
+The core CLI runs completely offline on Node.js 24 + TypeScript with only two pure-JS runtime dependencies (`pngjs`, `omggif`) — no GameMaker, browser, GPU, or external APIs required. An optional, independently installed **stdio MCP server** lives under [`mcp/`](mcp/), and a distributable **Agent Skill** lives under [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKILL.md).
+
+## Requirements
+
+- Node.js `>= 24.0.0`
+- npm
+
+## Installation
+
+```bash
+# Base CLI & engine (2 runtime deps: pngjs, omggif)
+npm install
+
+# Optional: local stdio MCP adapter (isolated dependencies)
+npm --prefix mcp install
+```
+
+## CLI Workflow
+
+All commands emit **exactly one JSON object** to `stdout` on success. On failure, commands exit non-zero, print nothing to `stdout`, and write a locatable reason to `stderr`. (Exception: `batch` partial failure exits non-zero **and** prints the parseable per-task JSON report to `stdout` plus a concise summary on `stderr`.)
+
+```bash
+# Discovery (supports Chinese & English queries and loop filtering)
+node src/cli.ts list
+node src/cli.ts presets --query 火焰 --loop true
+node src/cli.ts describe png
+
+# Copy an editable preset JSON (refuses overwrite without --overwrite)
+node src/cli.ts preset-copy fire --out output/work/my_fire.json
+
+# Validate recipe + PNG assets without rendering or writing files
+node src/cli.ts validate examples/sword_glow.json
+
+# On-demand keyframe preview PNG (first/mid/last, nearest-neighbor scaled)
+node src/cli.ts preview examples/sword_glow.json --out output/work/sword_preview.png --frames key --scale 3
+
+# Quantitative per-frame metrics (coverage, bbox, margins, edge clipping, empty frames)
+node src/cli.ts analyze examples/sword_glow.json --frames all
+
+# Deterministic auto-tuning for one static numeric parameter (never overwrites keyframes)
+node src/cli.ts tune <recipe.json> --node <id> --param <name> --target 0.28 --steps 9 --out output/work/tuned.json
+
+# Generate reproducible variant recipes (rewrites relative PNG paths cleanly)
+node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --out output/work/variants
+
+# Full render (frames/*.png, spritesheet.png, preview.gif, metadata.json)
+node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
+
+# Batch render manifest (preflights unique IDs & outDirs; partial failure preserves successes)
+node src/cli.ts batch examples/batch_manifest.json
+
+# Legacy P0/P1 shortcut remains supported
+npm run --silent render -- examples/shockwave.json --out output
+```
+
+### Path Semantics & Conflict Policy
+
+- Built-in presets resolve relative to the module installation directory (works from any cwd).
+- CLI file arguments resolve against the current working directory.
+- `png` node `params.path` resolves relative to **its recipe file directory**. When copying, generating variants, or saving tuned recipes to another directory, relative PNG paths are rewritten so they still point to the original asset.
+- Built-in `presets/` is strictly read-only. Output commands never clear unrelated files in `--out`, and refuse to overwrite input recipes or input PNG files (in `batch`, this protection spans all tasks' recipes and PNG assets across the entire manifest).
+- `preset-copy`, `variants`, `preview`, `tune --out`, `batch` tasks, and MCP `pixelfx_render` refuse to overwrite existing target files/artifacts unless `--overwrite` / `overwrite: true` is passed. CLI `render` overwrites its own output artifact files (`frames/*.png`, `spritesheet.png`, `preview.gif`, `metadata.json`) while keeping unrelated files and still refusing to overwrite inputs or `presets/`.
+
+### npm Scripts
+
+| Command | Purpose |
+| --- | --- |
+| `npm run check` | Run strict `tsc --noEmit` and all root unit/CLI/preset tests |
+| `npm --prefix mcp run check` | Typecheck and run real stdio MCP client E2E tests |
+| `npm run list` | Same as `node src/cli.ts list` |
+| `npm run describe -- <type>` | Same as `node src/cli.ts describe <type>` |
+| `npm run validate -- <recipe.json>` | Same as `node src/cli.ts validate <recipe.json>` |
+
+## Optional Local MCP Server (`mcp/`)
+
+Implemented with `@modelcontextprotocol/sdk@1.32.3` and `zod@3.25.76` over **stdio** transport (no HTTP ports, `stdout` strictly carries MCP protocol messages).
+
+### Start Manually
+
+```bash
+node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
+```
+
+Both `--work-root` and `--out-root` are locked at startup and cannot be overridden by tool arguments. Reads are restricted inside `work-root` (realpath + symlink checked; remote URLs rejected), and writes are restricted inside `out-root`. Built-in presets are always read-only.
+
+### Portable MCP Client Config Example
+
+```json
+{
+  "mcpServers": {
+    "pixelfx": {
+      "command": "node",
+      "args": [
+        "<path-to-pixelfx>/mcp/src/server.ts",
+        "--work-root",
+        "<your-workspace-dir>",
+        "--out-root",
+        "<your-output-dir>"
+      ]
+    }
+  }
+}
+```
+
+### Exposed MCP Tools
+
+`pixelfx_list`, `pixelfx_describe_node`, `pixelfx_copy_preset`, `pixelfx_validate`, `pixelfx_preview` (returns `image/png` content block + frame map), `pixelfx_analyze`, `pixelfx_tune`, `pixelfx_variants`, `pixelfx_render`, `pixelfx_batch`.
+
+## Agent Skill Installation
+
+The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKILL.md).
+
+- **Codex (project skill)**: copy `skills/pixelfx/` into `<your-project>/.agents/skills/pixelfx/`.
+- **Claude Code (project skill)**: copy `skills/pixelfx/` into `<your-project>/.claude/skills/pixelfx/`.
+
+## Presets & Examples
+
+| File | Effect | Mode | Description |
+| --- | --- | --- | --- |
+| [`presets/fire.json`](presets/fire.json) | `graph` | Loop | Warm flame with curling tongues & rising embers |
+| [`presets/smoke.json`](presets/smoke.json) | `graph` | One-shot | Cool billowing smoke dissolving upward |
+| [`presets/lightning.json`](presets/lightning.json) | `graph` | One-shot | Branching blue-white lightning with afterglow |
+| [`presets/explosion.json`](presets/explosion.json) | `graph` | One-shot | Turbulent fireball with falling gravity debris |
+| [`presets/slash.json`](presets/slash.json) | `graph` | One-shot | Sweeping tapered crescent blade slash |
+| [`presets/portal.json`](presets/portal.json) | `graph` | Loop | Hollow violet portal with rotating vortex & motes |
+| [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | One-shot | P0 blue-purple magic shockwave |
+| [`examples/orb.json`](examples/orb.json) | `graph` | Loop | P1 cyan-green pulsing orb with branch reuse |
+| [`examples/comet.json`](examples/comet.json) | `graph` | One-shot | P1 warm-gold diagonal comet |
+| [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | Loop | P3 original 24×24 PNG prop (`examples/assets/crystal_sword.png`) with rear blue aura & foreground particles |
+| [`examples/fire_variants.json`](examples/fire_variants.json) | spec | — | Azure & emerald fire variant definitions |
+| [`examples/batch_manifest.json`](examples/batch_manifest.json) | manifest | — | Batch manifest rendering two fire variants + sword glow |
+
+## Built-in Node Library (15 Nodes)
+
+`circle`, `ring`, `noise`, `fractalNoise`, `particles`, `stroke`, `png`, `outline`, `glow`, `blend`, `colorize`, `mask`, `transform`, `displace`, `dissolve`.
+
+Run `node src/cli.ts describe <type>` for authoritative live ports, defaults, ranges, units, and animatability.
+
+## Output Format Limits
+
+- **PNG (`frames/*.png`, `spritesheet.png`) is the canonical baseline** for full non-premultiplied RGBA8 color and partial alpha transparency.
+- **GIF (`preview.gif`) is for quick preview only**: 1-bit transparency (alpha < 128 becomes transparent), 256-color palette (index 0 reserved for transparency), and 10ms delay quantization.

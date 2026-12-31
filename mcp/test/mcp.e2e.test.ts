@@ -1,0 +1,276 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const MCP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const REPO_ROOT = path.resolve(MCP_DIR, "..");
+const SERVER_PATH = path.join(MCP_DIR, "src", "server.ts");
+const CLI_PATH = path.join(REPO_ROOT, "src", "cli.ts");
+
+test("MCP stdio server works from non-repo cwd, enforces roots, recovers after errors, and matches CLI PNG preview byte-for-byte", async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelfx-mcp-work-"));
+  const outDir = path.join(workDir, "out");
+  const cwdDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelfx-mcp-cwd-"));
+  fs.mkdirSync(outDir, { recursive: true });
+
+  // Copy sword example & its PNG into workDir to test real workspace PNG loading under root confinement
+  fs.mkdirSync(path.join(workDir, "assets"), { recursive: true });
+  fs.copyFileSync(
+    path.join(REPO_ROOT, "examples", "assets", "crystal_sword.png"),
+    path.join(workDir, "assets", "crystal_sword.png"),
+  );
+  fs.copyFileSync(
+    path.join(REPO_ROOT, "examples", "sword_glow.json"),
+    path.join(workDir, "sword_glow.json"),
+  );
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [SERVER_PATH, "--work-root", workDir, "--out-root", outDir],
+    cwd: cwdDir,
+  });
+
+  const client = new Client({ name: "pixelfx-e2e-test", version: "0.1.0" });
+
+  try {
+    await client.connect(transport);
+
+    const tools = await client.listTools();
+    const names = tools.tools.map((t) => t.name).sort();
+    assert.deepEqual(names, [
+      "pixelfx_analyze",
+      "pixelfx_batch",
+      "pixelfx_copy_preset",
+      "pixelfx_describe_node",
+      "pixelfx_list",
+      "pixelfx_preview",
+      "pixelfx_render",
+      "pixelfx_tune",
+      "pixelfx_validate",
+      "pixelfx_variants",
+    ]);
+
+    // 1. Discover presets via Chinese query
+    const listRes = await client.callTool({
+      name: "pixelfx_list",
+      arguments: { query: "火焰" },
+    });
+    assert.equal(Boolean(listRes.isError), false);
+    const listPayload = JSON.parse(
+      (listRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { presets: Array<{ name: string }> };
+    assert.deepEqual(listPayload.presets.map((p) => p.name), ["fire"]);
+
+    // 2. Path traversal outside workRoot must fail cleanly
+    const escapeRes = await client.callTool({
+      name: "pixelfx_validate",
+      arguments: { recipePath: "../outside.json" },
+    });
+    assert.equal(escapeRes.isError, true);
+    assert.match(
+      (escapeRes.content as Array<{ type: string; text: string }>)[0]!.text,
+      /outside allowed work root/i,
+    );
+
+    // 3. Server stays alive after error: validate & preview sword_glow.json (with PNG asset!)
+    const valRes = await client.callTool({
+      name: "pixelfx_validate",
+      arguments: { recipePath: "sword_glow.json" },
+    });
+    assert.equal(Boolean(valRes.isError), false);
+
+    const previewRes = await client.callTool({
+      name: "pixelfx_preview",
+      arguments: {
+        recipePath: "sword_glow.json",
+        frames: [0],
+        scale: 1,
+        layout: "single",
+        background: "transparent",
+      },
+    });
+    assert.equal(Boolean(previewRes.isError), false);
+    const content = previewRes.content as Array<{
+      type: string;
+      data?: string;
+      mimeType?: string;
+    }>;
+    const imgBlock = content.find((c) => c.type === "image");
+    assert.ok(imgBlock && imgBlock.mimeType === "image/png" && imgBlock.data);
+    const mcpPng = Buffer.from(imgBlock.data, "base64");
+
+    // Compare MCP preview PNG byte-for-byte against CLI preview PNG!
+    const cliOutPng = path.join(outDir, "cli_sword_f0.png");
+    const cliRes = spawnSync(
+      process.execPath,
+      [
+        CLI_PATH,
+        "preview",
+        path.join(workDir, "sword_glow.json"),
+        "--out",
+        cliOutPng,
+        "--frames",
+        "0",
+        "--scale",
+        "1",
+        "--layout",
+        "single",
+        "--bg",
+        "transparent",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(cliRes.status, 0, cliRes.stderr);
+    const cliPng = fs.readFileSync(cliOutPng);
+    assert.equal(mcpPng.equals(cliPng), true, "MCP and CLI PNG preview must match byte-for-byte");
+
+    // 4. Copy preset & render inside outRoot
+    const copyRes = await client.callTool({
+      name: "pixelfx_copy_preset",
+      arguments: { name: "fire", outPath: "my_fire.json" },
+    });
+    assert.equal(Boolean(copyRes.isError), false);
+    assert.equal(fs.existsSync(path.join(outDir, "my_fire.json")), true);
+
+    const renderRes = await client.callTool({
+      name: "pixelfx_render",
+      arguments: { recipePath: "sword_glow.json", outDir: "sword_out" },
+    });
+    assert.equal(Boolean(renderRes.isError), false);
+    assert.equal(fs.existsSync(path.join(outDir, "sword_out/spritesheet.png")), true);
+    assert.equal(fs.existsSync(path.join(outDir, "sword_out/preview.gif")), true);
+
+    // 5. Inline batch resolves relative outDir against outRoot even when outRoot != workRoot
+    const batchRes = await client.callTool({
+      name: "pixelfx_batch",
+      arguments: {
+        manifest: {
+          tasks: [
+            { id: "j1", recipe: "sword_glow.json", outDir: "batch_job1" },
+          ],
+        },
+      },
+    });
+    assert.equal(Boolean(batchRes.isError), false, JSON.stringify(batchRes.content));
+    assert.equal(fs.existsSync(path.join(outDir, "batch_job1/spritesheet.png")), true);
+
+    // 6. Nested batch outDirs rejected cleanly
+    const nestedBatchRes = await client.callTool({
+      name: "pixelfx_batch",
+      arguments: {
+        manifest: {
+          tasks: [
+            { id: "p1", recipe: "sword_glow.json", outDir: "nest_dir" },
+            { id: "p2", recipe: "sword_glow.json", outDir: "nest_dir/frames" },
+          ],
+        },
+      },
+    });
+    assert.equal(nestedBatchRes.isError, true);
+    assert.match(
+      (nestedBatchRes.content as Array<{ type: string; text: string }>)[0]!.text,
+      /Nested batch output directory/,
+    );
+
+    // 7. Out-of-outRoot write must fail cleanly
+    const badWrite = await client.callTool({
+      name: "pixelfx_copy_preset",
+      arguments: { name: "fire", outPath: "../escape.json" },
+    });
+    assert.equal(badWrite.isError, true);
+  } finally {
+    await client.close();
+    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(cwdDir, { recursive: true, force: true });
+  }
+});
+
+test("MCP refuses overwriting source recipe or input PNG even when overwrite=true and outRoot equals workRoot", async () => {
+  const sharedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pixelfx-mcp-protect-"));
+  const cwdDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelfx-mcp-protect-cwd-"));
+  fs.mkdirSync(path.join(sharedRoot, "assets"), { recursive: true });
+  const swordCopy = path.join(sharedRoot, "assets", "crystal_sword.png");
+  const recipeCopy = path.join(sharedRoot, "sword_glow.json");
+  fs.copyFileSync(path.join(REPO_ROOT, "examples", "assets", "crystal_sword.png"), swordCopy);
+  fs.copyFileSync(path.join(REPO_ROOT, "examples", "sword_glow.json"), recipeCopy);
+  const origPng = fs.readFileSync(swordCopy);
+  const origRecipe = fs.readFileSync(recipeCopy, "utf8");
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [SERVER_PATH, "--work-root", sharedRoot, "--out-root", sharedRoot],
+    cwd: cwdDir,
+  });
+  const client = new Client({ name: "pixelfx-protect-test", version: "0.1.0" });
+
+  try {
+    await client.connect(transport);
+
+    const prevOverwrite = await client.callTool({
+      name: "pixelfx_preview",
+      arguments: {
+        recipePath: "sword_glow.json",
+        outPath: "assets/crystal_sword.png",
+        overwrite: true,
+      },
+    });
+    assert.equal(prevOverwrite.isError, true);
+    assert.match(
+      (prevOverwrite.content as Array<{ type: string; text: string }>)[0]!.text,
+      /Refusing to overwrite input file/,
+    );
+    assert.equal(fs.readFileSync(swordCopy).equals(origPng), true);
+
+    const tuneOverwriteReal = await client.callTool({
+      name: "pixelfx_tune",
+      arguments: {
+        recipePath: "sword_glow.json",
+        nodeId: "aura_colored",
+        param: "gamma",
+        targetCoverage: 0.3,
+        outPath: "sword_glow.json",
+        overwrite: true,
+      },
+    });
+    assert.equal(tuneOverwriteReal.isError, true);
+    assert.match(
+      (tuneOverwriteReal.content as Array<{ type: string; text: string }>)[0]!.text,
+      /Refusing to overwrite input file/,
+    );
+    assert.equal(fs.readFileSync(recipeCopy, "utf8"), origRecipe);
+
+    // MCP pixelfx_batch must refuse overwriting its own manifestPath (metadata.json) even with overwrite: true
+    const manifestPath = path.join(sharedRoot, "metadata.json");
+    const manifestText = JSON.stringify({
+      tasks: [
+        {
+          id: "clobber-mcp-manifest",
+          recipe: "sword_glow.json",
+          outDir: ".",
+          overwrite: true,
+        },
+      ],
+    });
+    fs.writeFileSync(manifestPath, manifestText, "utf8");
+    const batchSelf = await client.callTool({
+      name: "pixelfx_batch",
+      arguments: { manifestPath: "metadata.json" },
+    });
+    assert.equal(batchSelf.isError, true);
+    assert.match(
+      (batchSelf.content as Array<{ type: string; text: string }>)[0]!.text,
+      /Refusing to overwrite input file/,
+    );
+    assert.equal(fs.readFileSync(manifestPath, "utf8"), manifestText);
+  } finally {
+    await client.close();
+    fs.rmSync(sharedRoot, { recursive: true, force: true });
+    fs.rmSync(cwdDir, { recursive: true, force: true });
+  }
+});

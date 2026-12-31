@@ -1,0 +1,67 @@
+---
+name: pixelfx
+description: Create, inspect, tune, and batch-export deterministic pixel-art VFX animations (fire, smoke, lightning, explosion, slash, portal, shockwave, orb, comet, or effects composited onto transparent PNG sprites) using PixelFX via MCP or CLI. Use when asked to generate pixel VFX spritesheets, GIF previews, recolored variants, or aura/particle overlays for game assets.
+---
+
+# PixelFX Workflow
+
+PixelFX renders deterministic CPU-only pixel-art VFX from JSON recipes into transparent RGBA8 PNG frames, single-row spritesheets, looping GIF previews, and JSON metadata. Prefer the local **MCP** tools (`pixelfx_*`) when connected; fall back to the **CLI** (`node src/cli.ts ...`) from the repository root.
+
+## 1. Discover Live Schema First
+
+Never guess node names, port names, or parameter bounds.
+
+- **MCP**: call `pixelfx_list` (supports `query` in English or Chinese and `loop` boolean filter), then `pixelfx_describe_node` for any node you plan to edit.
+- **CLI**:
+  ```bash
+  node src/cli.ts list
+  node src/cli.ts presets --query fire --loop true
+  node src/cli.ts describe particles
+  ```
+
+## 2. Start from a Preset or Composite a Transparent PNG
+
+- Copy an editable preset JSON instead of modifying files inside `presets/`:
+  - **MCP**: `pixelfx_copy_preset`
+  - **CLI**: `node src/cli.ts preset-copy fire --out work/my_fire.json`
+- To decorate an existing transparent PNG sprite (weapon, character, prop), use a `graph` recipe with a `png` source node (`params.path` relative to the recipe file directory, `fit`: `"contain"` or `"center"`). Place background glow/halos under the sprite with `blend` (`normal`) and foreground particles on top with `blend` (`add`). Never overwrite the source PNG or source recipe.
+
+## 3. Validate Before Rendering
+
+Always validate recipes (including PNG asset decoding and DAG cycle checks) before writing full outputs:
+
+- **MCP**: `pixelfx_validate` (accepts inline `recipe` or `recipePath`)
+- **CLI**: `node src/cli.ts validate work/my_effect.json`
+
+## 4. Preview, Analyze, and Tune
+
+1. **Quick keyframe preview** (first, middle, last frames without generating a full sequence or GIF):
+   - **MCP**: `pixelfx_preview` returns an `image/png` block directly plus frame coordinates.
+   - **CLI**: `node src/cli.ts preview work/my_effect.json --out output/preview.png --frames key --scale 3`
+2. **Quantitative frame check** (coverage, bounding box, margins, edge clipping, empty frames):
+   - **MCP**: `pixelfx_analyze`
+   - **CLI**: `node src/cli.ts analyze work/my_effect.json --frames all`
+3. **Deterministic auto-tuning** of one static numeric parameter toward a target visible coverage (never overwrites animated keyframes):
+   - **MCP**: `pixelfx_tune`
+   - **CLI**: `node src/cli.ts tune work/my_effect.json --node <id> --param <name> --target 0.25 --out work/tuned.json`
+
+Check preview images for clear silhouette, transparent background, smooth motion/loop seam, and zero unintended edge clipping.
+
+## 5. Variants and Batch Export
+
+- **Variants** (deterministic seed/palette/fps/nodeParams overrides without mutating the source; relative `png` paths are automatically rewritten):
+  - **MCP**: `pixelfx_variants`
+  - **CLI**: `node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --out output/variants`
+- **Full render** (writes `frames/*.png`, `spritesheet.png`, `preview.gif`, `metadata.json` without clearing unrelated files):
+  - **MCP**: `pixelfx_render`
+  - **CLI**: `node src/cli.ts render work/my_effect.json --out output/my_effect`
+- **Batch manifest** (validates unique task IDs and output dirs; single-task errors do not erase successful tasks):
+  - **MCP**: `pixelfx_batch`
+  - **CLI**: `node src/cli.ts batch examples/batch_manifest.json`
+
+## 6. Error Recovery
+
+- On CLI failure, exit code is non-zero and `stderr` carries a locatable field path, node ID, or file reason (except `batch` partial failure, which also emits a parseable JSON report on `stdout`). Fix the reported field and re-validate before re-rendering.
+- On MCP failure, `isError: true` is returned and the server stays alive for subsequent calls.
+- Overwrite policy: `preset-copy`, `variants`, `preview`, `tune --out`, `batch` tasks, and MCP `pixelfx_render` refuse to overwrite existing target files/artifacts unless `--overwrite` / `overwrite: true` is set. CLI `render` overwrites its own output artifacts (`frames/*.png`, `spritesheet.png`, `preview.gif`, `metadata.json`) without clearing unrelated files. All commands refuse to write inside `presets/`, refuse to overwrite input recipes or input PNGs (even with overwrite enabled, and across all tasks in a batch), and stay inside configured MCP roots.
+- Treat PNG (`frames/*.png`, `spritesheet.png`) as the canonical baseline for color and partial alpha; GIF previews use 1-bit transparency, a 256-color palette, and 10ms delay quantization.

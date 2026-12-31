@@ -1,0 +1,99 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 12,
+  "fps": 12,
+  "seed": 909,
+  "palette": ["#16307A", "#2C82E8", "#76EAFF", "#F2FFFF"],
+  "nodes": [
+    {
+      "id": "sword",
+      "type": "png",
+      "params": {
+        "path": "assets/crystal_sword.png",
+        "fit": "contain",
+        "offsetX": 0,
+        "offsetY": 0,
+        "opacity": 1
+      }
+    },
+    {
+      "id": "back_halo",
+      "type": "glow",
+      "inputs": { "image": "sword" },
+      "params": {
+        "radius": 5,
+        "intensity": {
+          "keyframes": [
+            { "frame": 0, "value": 0.9, "easing": "easeInOut" },
+            { "frame": 6, "value": 1.35, "easing": "easeInOut" },
+            { "frame": 11, "value": 0.9 }
+          ]
+        }
+      }
+    },
+    {
+      "id": "aura_colored",
+      "type": "colorize",
+      "inputs": { "image": "back_halo" },
+      "params": {
+        "mode": "dither",
+        "gamma": 1.1,
+        "alphaThreshold": 0.16
+      }
+    },
+    {
+      "id": "sword_with_aura",
+      "type": "blend",
+      "inputs": { "base": "aura_colored", "layer": "sword" },
+      "params": {
+        "mode": "normal",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "sparks_raw",
+      "type": "particles",
+      "params": {
+        "mode": "stream",
+        "x": 0.54,
+        "y": 0.48,
+        "emitRadius": 0.28,
+        "count": 14,
+        "direction": -90,
+        "spread": 90,
+        "speedMin": 0.5,
+        "speedMax": 1.2,
+        "gravity": -0.06,
+        "drag": 0.04,
+        "lifeMin": 6,
+        "lifeMax": 9,
+        "sizeMin": 0.85,
+        "sizeMax": 1.4,
+        "startFrame": 0,
+        "spawnWindow": 0,
+        "brightness": 0.95
+      }
+    },
+    {
+      "id": "sparks_blue",
+      "type": "colorize",
+      "inputs": { "image": "sparks_raw" },
+      "params": {
+        "mode": "stepped",
+        "gamma": 0.8,
+        "alphaThreshold": 0.2
+      }
+    },
+    {
+      "id": "final",
+      "type": "blend",
+      "inputs": { "base": "sword_with_aura", "layer": "sparks_blue" },
+      "params": {
+        "mode": "add",
+        "opacity": 0.9
+      }
+    }
+  ],
+  "output": "final"
+}

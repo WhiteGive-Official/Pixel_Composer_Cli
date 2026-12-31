@@ -1,0 +1,139 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 10,
+  "fps": 18,
+  "seed": 705,
+  "palette": ["#283E7A", "#4CA6FF", "#9CF2FF", "#FFFFFF"],
+  "nodes": [
+    {
+      "id": "blade_main",
+      "type": "stroke",
+      "params": {
+        "x1": 0.18,
+        "y1": 0.76,
+        "x2": 0.82,
+        "y2": 0.24,
+        "curve": 0.42,
+        "width": {
+          "keyframes": [
+            { "frame": 0, "value": 0.12, "easing": "easeOut" },
+            { "frame": 3, "value": 0.19, "easing": "easeIn" },
+            { "frame": 9, "value": 0.04 }
+          ]
+        },
+        "taperStart": 0.95,
+        "taperEnd": 0.92,
+        "trimStart": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "easeIn" },
+            { "frame": 4, "value": 0.12, "easing": "easeOut" },
+            { "frame": 9, "value": 0.78 }
+          ]
+        },
+        "trimEnd": {
+          "keyframes": [
+            { "frame": 0, "value": 0.28, "easing": "easeOut" },
+            { "frame": 4, "value": 1, "easing": "linear" },
+            { "frame": 9, "value": 1 }
+          ]
+        },
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 1, "easing": "linear" },
+            { "frame": 4, "value": 1, "easing": "easeIn" },
+            { "frame": 9, "value": 0.28 }
+          ]
+        },
+        "softness": 0.36
+      }
+    },
+    {
+      "id": "blade_edge",
+      "type": "stroke",
+      "params": {
+        "x1": 0.22,
+        "y1": 0.79,
+        "x2": 0.84,
+        "y2": 0.27,
+        "curve": 0.34,
+        "width": 0.06,
+        "taperStart": 0.95,
+        "taperEnd": 0.9,
+        "trimStart": {
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "easeIn" },
+            { "frame": 5, "value": 0.25, "easing": "easeOut" },
+            { "frame": 9, "value": 0.82 }
+          ]
+        },
+        "trimEnd": {
+          "keyframes": [
+            { "frame": 0, "value": 0.24, "easing": "easeOut" },
+            { "frame": 4, "value": 0.98, "easing": "linear" },
+            { "frame": 9, "value": 1 }
+          ]
+        },
+        "brightness": {
+          "keyframes": [
+            { "frame": 0, "value": 0.68, "easing": "linear" },
+            { "frame": 5, "value": 0.6, "easing": "easeIn" },
+            { "frame": 9, "value": 0.14 }
+          ]
+        },
+        "softness": 0.45
+      }
+    },
+    {
+      "id": "arc_raw",
+      "type": "blend",
+      "inputs": { "base": "blade_edge", "layer": "blade_main" },
+      "params": { "mode": "add", "opacity": 0.95 }
+    },
+    {
+      "id": "swept",
+      "type": "transform",
+      "inputs": { "image": "arc_raw" },
+      "params": {
+        "offsetX": 0,
+        "offsetY": 0,
+        "angle": {
+          "keyframes": [
+            { "frame": 0, "value": -8, "easing": "easeOut" },
+            { "frame": 9, "value": 10 }
+          ]
+        },
+        "scaleX": 1,
+        "scaleY": 1,
+        "anchorX": 0.5,
+        "anchorY": 0.5
+      }
+    },
+    {
+      "id": "glowed",
+      "type": "glow",
+      "inputs": { "image": "swept" },
+      "params": {
+        "radius": 3,
+        "intensity": {
+          "keyframes": [
+            { "frame": 0, "value": 0.85, "easing": "easeOut" },
+            { "frame": 3, "value": 1.25, "easing": "easeIn" },
+            { "frame": 9, "value": 0.35 }
+          ]
+        }
+      }
+    },
+    {
+      "id": "final",
+      "type": "colorize",
+      "inputs": { "image": "glowed" },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.22,
+        "alphaThreshold": 0.14
+      }
+    }
+  ],
+  "output": "final"
+}

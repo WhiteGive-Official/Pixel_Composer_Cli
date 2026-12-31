@@ -1,0 +1,18 @@
+{
+  "variants": [
+    {
+      "name": "fire_azure",
+      "overrides": {
+        "seed": 311,
+        "palette": ["#102C7A", "#2278E6", "#66E5FF", "#F0FFFF"]
+      }
+    },
+    {
+      "name": "fire_emerald",
+      "overrides": {
+        "seed": 322,
+        "palette": ["#0F4D2A", "#1E9E56", "#6BFF9A", "#F2FFF6"]
+      }
+    }
+  ]
+}

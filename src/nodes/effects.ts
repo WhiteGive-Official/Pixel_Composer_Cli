@@ -1,0 +1,463 @@
+import {
+  bayerThreshold,
+  byteToUnit,
+  clamp01,
+  createEmptyImage,
+  luminance,
+  unitToByte,
+} from "./types.ts";
+import type { NodeSpec } from "./types.ts";
+
+export const outlineNode: NodeSpec = {
+  type: "outline",
+  summary: "Draw a crisp pixel outline around the foreground silhouette.",
+  inputs: [{ name: "image", description: "Source RGBA8 image." }],
+  params: [
+    {
+      name: "width",
+      type: "integer",
+      default: 1,
+      min: 1,
+      max: 6,
+      unit: "px",
+      animatable: false,
+      description: "Outline thickness in pixels.",
+    },
+    {
+      name: "brightness",
+      type: "number",
+      default: 0.2,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description: "Outline grayscale luminance (maps cleanly to dark palette stop when colorized).",
+    },
+    {
+      name: "alpha",
+      type: "number",
+      default: 1,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description: "Outline opacity.",
+    },
+    {
+      name: "threshold",
+      type: "number",
+      default: 0.1,
+      min: 0.01,
+      max: 1,
+      unit: "factor",
+      animatable: false,
+      description: "Alpha threshold distinguishing foreground pixels from background.",
+    },
+    {
+      name: "mode",
+      type: "enum",
+      default: "four",
+      values: ["four", "eight"],
+      unit: "none",
+      animatable: false,
+      description: "Neighborhood metric: 4-way (Manhattan) or 8-way (Chebyshev).",
+    },
+  ],
+  run(inputs, params, ctx) {
+    const src = inputs.image!;
+    const out = new Uint8Array(src);
+    const width = params.width as number;
+    const lum = unitToByte(params.brightness as number);
+    const alphaByte = unitToByte(params.alpha as number);
+    const threshByte = Math.max(1, Math.round((params.threshold as number) * 255));
+    const useEight = params.mode === "eight";
+    const size = ctx.size;
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const o = (y * size + x) * 4;
+        if (src[o + 3]! >= threshByte) continue;
+
+        let hit = false;
+        for (let dy = -width; dy <= width && !hit; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= size) continue;
+          for (let dx = -width; dx <= width; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            if (!useEight && Math.abs(dx) + Math.abs(dy) > width) continue;
+            const nx = x + dx;
+            if (nx < 0 || nx >= size) continue;
+            if (src[(ny * size + nx) * 4 + 3]! >= threshByte) {
+              hit = true;
+              break;
+            }
+          }
+        }
+
+        if (hit && alphaByte > 0) {
+          out[o] = lum;
+          out[o + 1] = lum;
+          out[o + 2] = lum;
+          out[o + 3] = alphaByte;
+        }
+      }
+    }
+    return out;
+  },
+};
+
+export const glowNode: NodeSpec = {
+  type: "glow",
+  summary: "Add a radial soft glow halo around visible pixels without modifying input.",
+  inputs: [{ name: "image", description: "Source RGBA8 image." }],
+  params: [
+    {
+      name: "radius",
+      type: "integer",
+      default: 2,
+      min: 1,
+      max: 12,
+      unit: "px",
+      animatable: false,
+      description: "Glow kernel radius in pixels.",
+    },
+    {
+      name: "intensity",
+      type: "number",
+      default: 0.8,
+      min: 0,
+      max: 2,
+      unit: "factor",
+      animatable: true,
+      description: "Glow strength multiplier.",
+    },
+  ],
+  run(inputs, params, ctx) {
+    const src = inputs.image!;
+    const size = ctx.size;
+    const radius = params.radius as number;
+    const intensity = params.intensity as number;
+    if (intensity <= 0) {
+      return new Uint8Array(src);
+    }
+
+    // Precompute normalized circular kernel weights.
+    const kernel: Array<{ dx: number; dy: number; w: number }> = [];
+    let weightSum = 0;
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const d = Math.hypot(dx, dy);
+        if (d > radius + 0.01) continue;
+        const w = Math.pow(1 - d / (radius + 0.5), 1.6);
+        kernel.push({ dx, dy, w });
+        weightSum += w;
+      }
+    }
+
+    const out = createEmptyImage(size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let sumA = 0;
+
+        for (let k = 0; k < kernel.length; k++) {
+          const entry = kernel[k]!;
+          const nx = x + entry.dx;
+          const ny = y + entry.dy;
+          if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
+          const so = (ny * size + nx) * 4;
+          const sa = src[so + 3]! / 255;
+          if (sa === 0) continue;
+          const wa = entry.w * sa;
+          sumR += (src[so]! / 255) * wa;
+          sumG += (src[so + 1]! / 255) * wa;
+          sumB += (src[so + 2]! / 255) * wa;
+          sumA += wa;
+        }
+
+        const glowA = clamp01((sumA / weightSum) * intensity * 1.45);
+        const o = (y * size + x) * 4;
+        const srcA = src[o + 3]! / 255;
+
+        if (glowA <= 0.002 && srcA <= 0) continue;
+
+        const glowR = sumA > 0 ? clamp01(sumR / sumA) : 0;
+        const glowG = sumA > 0 ? clamp01(sumG / sumA) : 0;
+        const glowB = sumA > 0 ? clamp01(sumB / sumA) : 0;
+
+        const srcR = src[o]! / 255;
+        const srcG = src[o + 1]! / 255;
+        const srcB = src[o + 2]! / 255;
+
+        // Composite source over glow in premultiplied space, then un-premultiply.
+        const outA = clamp01(srcA + glowA * (1 - srcA));
+        if (outA <= 0.002) continue;
+
+        const pR = clamp01(srcR * srcA + glowR * glowA * (1 - srcA) * (1 + intensity * 0.25));
+        const pG = clamp01(srcG * srcA + glowG * glowA * (1 - srcA) * (1 + intensity * 0.25));
+        const pB = clamp01(srcB * srcA + glowB * glowA * (1 - srcA) * (1 + intensity * 0.25));
+
+        out[o] = unitToByte(pR / outA);
+        out[o + 1] = unitToByte(pG / outA);
+        out[o + 2] = unitToByte(pB / outA);
+        out[o + 3] = unitToByte(outA);
+      }
+    }
+    return out;
+  },
+};
+
+export const blendNode: NodeSpec = {
+  type: "blend",
+  summary: "Composite a layer image onto a base image in non-premultiplied RGBA8.",
+  inputs: [
+    { name: "base", description: "Bottom RGBA8 image." },
+    { name: "layer", description: "Top RGBA8 image." },
+  ],
+  params: [
+    {
+      name: "mode",
+      type: "enum",
+      default: "normal",
+      values: ["normal", "add", "multiply", "screen"],
+      unit: "none",
+      animatable: false,
+      description: "Blend mode used to composite layer over base.",
+    },
+    {
+      name: "opacity",
+      type: "number",
+      default: 1,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description: "Opacity multiplier applied to the layer image.",
+    },
+  ],
+  run(inputs, params, ctx) {
+    const base = inputs.base!;
+    const layer = inputs.layer!;
+    const mode = params.mode as string;
+    const opacity = params.opacity as number;
+    const out = createEmptyImage(ctx.size);
+
+    for (let i = 0; i < out.length; i += 4) {
+      const ba = base[i + 3]! / 255;
+      const la = (layer[i + 3]! / 255) * opacity;
+
+      if (ba === 0 && la === 0) continue;
+
+      const br = base[i]! / 255;
+      const bg = base[i + 1]! / 255;
+      const bb = base[i + 2]! / 255;
+
+      const lr = layer[i]! / 255;
+      const lg = layer[i + 1]! / 255;
+      const lb = layer[i + 2]! / 255;
+
+      let outA = 0;
+      let pR = 0;
+      let pG = 0;
+      let pB = 0;
+
+      if (mode === "add") {
+        outA = clamp01(ba + la);
+        pR = clamp01(br * ba + lr * la);
+        pG = clamp01(bg * ba + lg * la);
+        pB = clamp01(bb * ba + lb * la);
+      } else if (mode === "multiply") {
+        outA = clamp01(la + ba * (1 - la));
+        pR = lr * la * (1 - ba) + br * ba * (1 - la) + lr * br * la * ba;
+        pG = lg * la * (1 - ba) + bg * ba * (1 - la) + lg * bg * la * ba;
+        pB = lb * la * (1 - ba) + bb * ba * (1 - la) + lb * bb * la * ba;
+      } else if (mode === "screen") {
+        outA = clamp01(la + ba * (1 - la));
+        const sr = 1 - (1 - br) * (1 - lr);
+        const sg = 1 - (1 - bg) * (1 - lg);
+        const sb = 1 - (1 - bb) * (1 - lb);
+        pR = lr * la * (1 - ba) + br * ba * (1 - la) + sr * la * ba;
+        pG = lg * la * (1 - ba) + bg * ba * (1 - la) + sg * la * ba;
+        pB = lb * la * (1 - ba) + bb * ba * (1 - la) + sb * la * ba;
+      } else {
+        // normal (source-over)
+        outA = clamp01(la + ba * (1 - la));
+        pR = lr * la + br * ba * (1 - la);
+        pG = lg * la + bg * ba * (1 - la);
+        pB = lb * la + bb * ba * (1 - la);
+      }
+
+      if (outA <= 0) continue;
+      out[i] = unitToByte(pR / outA);
+      out[i + 1] = unitToByte(pG / outA);
+      out[i + 2] = unitToByte(pB / outA);
+      out[i + 3] = unitToByte(outA);
+    }
+
+    return out;
+  },
+};
+
+export const colorizeNode: NodeSpec = {
+  type: "colorize",
+  summary: "Map pixel luminance to the recipe's 4-color palette while preserving transparency.",
+  inputs: [{ name: "image", description: "Source RGBA8 image." }],
+  params: [
+    {
+      name: "mode",
+      type: "enum",
+      default: "stepped",
+      values: ["stepped", "smooth", "dither"],
+      unit: "none",
+      animatable: false,
+      description: "Mapping style: stepped (4 hard stops), dither (Bayer 4x4), or smooth.",
+    },
+    {
+      name: "gamma",
+      type: "number",
+      default: 1,
+      min: 0.25,
+      max: 4,
+      unit: "factor",
+      animatable: true,
+      description: "Exponent shaping luminance before palette mapping.",
+    },
+    {
+      name: "alphaThreshold",
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 0.95,
+      unit: "factor",
+      animatable: true,
+      description: "Cuts pixels with alpha below this value to fully transparent.",
+    },
+  ],
+  run(inputs, params, ctx) {
+    const src = inputs.image!;
+    const out = createEmptyImage(ctx.size);
+    const mode = params.mode as string;
+    const gamma = params.gamma as number;
+    const alphaThreshold = params.alphaThreshold as number;
+    const pal = ctx.palette;
+    const size = ctx.size;
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const o = (y * size + x) * 4;
+        const aByte = src[o + 3]!;
+        if (aByte === 0) continue;
+        const a = byteToUnit(aByte);
+        if (alphaThreshold > 0 && a < alphaThreshold) continue;
+
+        const lumRaw = luminance(src[o]!, src[o + 1]!, src[o + 2]!);
+        const lum = clamp01(Math.pow(lumRaw, gamma));
+
+        if (mode === "smooth") {
+          const scaled = lum * 3;
+          const idx0 = Math.min(2, Math.floor(scaled));
+          const frac = scaled - idx0;
+          const c0 = pal[idx0]!;
+          const c1 = pal[idx0 + 1]!;
+          out[o] = Math.round(c0[0] + (c1[0] - c0[0]) * frac);
+          out[o + 1] = Math.round(c0[1] + (c1[1] - c0[1]) * frac);
+          out[o + 2] = Math.round(c0[2] + (c1[2] - c0[2]) * frac);
+        } else if (mode === "dither") {
+          const scaled = lum * 3;
+          const idx0 = Math.min(3, Math.floor(scaled));
+          const frac = scaled - idx0;
+          const idx = idx0 < 3 && frac > bayerThreshold(x, y) ? idx0 + 1 : idx0;
+          const c = pal[idx]!;
+          out[o] = c[0];
+          out[o + 1] = c[1];
+          out[o + 2] = c[2];
+        } else {
+          // stepped
+          const idx = Math.min(3, Math.floor(lum * 4));
+          const c = pal[idx]!;
+          out[o] = c[0];
+          out[o + 1] = c[1];
+          out[o + 2] = c[2];
+        }
+
+        // When alphaThreshold cuts faint fringes, snap remaining pixels to crisp alpha.
+        out[o + 3] = alphaThreshold > 0 ? 255 : aByte;
+      }
+    }
+
+    return out;
+  },
+};
+
+export const maskNode: NodeSpec = {
+  type: "mask",
+  summary: "Restrict image alpha using the mask's luminance and alpha.",
+  inputs: [
+    { name: "image", description: "Source RGBA8 image to mask." },
+    { name: "mask", description: "Mask RGBA8 image (uses luminance * alpha)." },
+  ],
+  params: [
+    {
+      name: "invert",
+      type: "boolean",
+      default: false,
+      unit: "none",
+      animatable: false,
+      description: "Invert mask visibility factor.",
+    },
+    {
+      name: "strength",
+      type: "number",
+      default: 1,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description: "How strongly the mask modulates image alpha.",
+    },
+    {
+      name: "threshold",
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description: "Optional hard cutoff (0 = smooth multiply, >0 = binary mask).",
+    },
+  ],
+  run(inputs, params, ctx) {
+    const src = inputs.image!;
+    const mask = inputs.mask!;
+    const invert = params.invert as boolean;
+    const strength = params.strength as number;
+    const threshold = params.threshold as number;
+    const out = createEmptyImage(ctx.size);
+
+    for (let i = 0; i < out.length; i += 4) {
+      const sa = src[i + 3]!;
+      if (sa === 0) continue;
+
+      const ma = mask[i + 3]! / 255;
+      const mLum = luminance(mask[i]!, mask[i + 1]!, mask[i + 2]!);
+      let mVal = clamp01(ma * mLum);
+      if (invert) mVal = 1 - mVal;
+      if (threshold > 0) {
+        mVal = mVal >= threshold ? 1 : 0;
+      }
+
+      const factor = 1 + (mVal - 1) * strength;
+      const newA = unitToByte((sa / 255) * factor);
+      if (newA === 0) continue;
+
+      out[i] = src[i]!;
+      out[i + 1] = src[i + 1]!;
+      out[i + 2] = src[i + 2]!;
+      out[i + 3] = newA;
+    }
+
+    return out;
+  },
+};

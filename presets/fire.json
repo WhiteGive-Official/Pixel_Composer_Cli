@@ -1,0 +1,153 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 12,
+  "fps": 12,
+  "seed": 301,
+  "palette": ["#8C1D18", "#E05A17", "#FFB830", "#FFF6C2"],
+  "nodes": [
+    {
+      "id": "base_outer",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.66,
+        "radius": 0.21,
+        "brightness": 0.88,
+        "softness": 0.72
+      }
+    },
+    {
+      "id": "mid_tongue",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.52,
+        "radius": 0.16,
+        "brightness": 0.76,
+        "softness": 0.84
+      }
+    },
+    {
+      "id": "tip_tongue",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.39,
+        "radius": 0.115,
+        "brightness": 0.56,
+        "softness": 0.92
+      }
+    },
+    {
+      "id": "upper_flames",
+      "type": "blend",
+      "inputs": { "base": "tip_tongue", "layer": "mid_tongue" },
+      "params": { "mode": "add", "opacity": 0.95 }
+    },
+    {
+      "id": "flame_body",
+      "type": "blend",
+      "inputs": { "base": "base_outer", "layer": "upper_flames" },
+      "params": { "mode": "add", "opacity": 0.88 }
+    },
+    {
+      "id": "lick_noise",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 8,
+        "octaves": 3,
+        "persistence": 0.52,
+        "lacunarity": 2,
+        "offsetX": 0,
+        "offsetY": 0,
+        "flowX": 0,
+        "flowY": 1,
+        "loop": true,
+        "period": 4,
+        "contrast": 1.65,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "warped_flame",
+      "type": "displace",
+      "inputs": { "image": "flame_body", "map": "lick_noise" },
+      "params": {
+        "strengthX": 5.5,
+        "strengthY": 3.5
+      }
+    },
+    {
+      "id": "hot_core",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.68,
+        "radius": 0.115,
+        "brightness": 1,
+        "softness": 0.62
+      }
+    },
+    {
+      "id": "flame_with_core",
+      "type": "blend",
+      "inputs": { "base": "warped_flame", "layer": "hot_core" },
+      "params": { "mode": "add", "opacity": 0.9 }
+    },
+    {
+      "id": "embers",
+      "type": "particles",
+      "params": {
+        "mode": "stream",
+        "x": 0.5,
+        "y": 0.6,
+        "emitRadius": 0.12,
+        "count": 14,
+        "direction": -90,
+        "spread": 48,
+        "speedMin": 1.4,
+        "speedMax": 2.6,
+        "gravity": -0.14,
+        "drag": 0.03,
+        "lifeMin": 7,
+        "lifeMax": 10,
+        "sizeMin": 0.9,
+        "sizeMax": 1.6,
+        "startFrame": 0,
+        "spawnWindow": 0,
+        "brightness": 0.92
+      }
+    },
+    {
+      "id": "combined",
+      "type": "blend",
+      "inputs": { "base": "flame_with_core", "layer": "embers" },
+      "params": { "mode": "add", "opacity": 0.95 }
+    },
+    {
+      "id": "outlined",
+      "type": "outline",
+      "inputs": { "image": "combined" },
+      "params": {
+        "width": 1,
+        "brightness": 0.12,
+        "alpha": 1,
+        "threshold": 0.25,
+        "mode": "four"
+      }
+    },
+    {
+      "id": "final",
+      "type": "colorize",
+      "inputs": { "image": "outlined" },
+      "params": {
+        "mode": "dither",
+        "gamma": 1.05,
+        "alphaThreshold": 0.24
+      }
+    }
+  ],
+  "output": "final"
+}
