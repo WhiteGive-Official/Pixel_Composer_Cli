@@ -1,4 +1,4 @@
-import { clamp01, createEmptyImage, unitToByte } from "./types.ts";
+import { clamp01, createEmptyImage, getContextDims, unitToByte } from "./types.ts";
 import type { NodeSpec } from "./types.ts";
 
 export const pngNode: NodeSpec = {
@@ -59,7 +59,8 @@ export const pngNode: NodeSpec = {
     },
   ],
   run(_inputs, params, ctx) {
-    const out = createEmptyImage(ctx.size);
+    const { width, height } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
     const asset = ctx.assets?.get(ctx.nodeId);
     if (!asset) {
       throw new Error(
@@ -70,24 +71,23 @@ export const pngNode: NodeSpec = {
     const opacity = params.opacity as number;
     if (opacity <= 0) return out;
 
-    const size = ctx.size;
     const fit = params.fit as string;
-    const tx = (params.offsetX as number) * size;
-    const ty = (params.offsetY as number) * size;
+    const tx = (params.offsetX as number) * width;
+    const ty = (params.offsetY as number) * height;
 
     const scale =
       fit === "contain"
-        ? Math.min(size / asset.width, size / asset.height)
+        ? Math.min(width / asset.width, height / asset.height)
         : 1;
 
     const drawW = Math.max(1, Math.round(asset.width * scale));
     const drawH = Math.max(1, Math.round(asset.height * scale));
-    const startX = Math.floor((size - drawW) / 2 + tx);
-    const startY = Math.floor((size - drawH) / 2 + ty);
+    const startX = Math.floor((width - drawW) / 2 + tx);
+    const startY = Math.floor((height - drawH) / 2 + ty);
 
     for (let dy = 0; dy < drawH; dy++) {
       const dstY = startY + dy;
-      if (dstY < 0 || dstY >= size) continue;
+      if (dstY < 0 || dstY >= height) continue;
       const srcY = Math.min(
         asset.height - 1,
         Math.floor((dy * asset.height) / drawH),
@@ -95,7 +95,7 @@ export const pngNode: NodeSpec = {
 
       for (let dx = 0; dx < drawW; dx++) {
         const dstX = startX + dx;
-        if (dstX < 0 || dstX >= size) continue;
+        if (dstX < 0 || dstX >= width) continue;
         const srcX = Math.min(
           asset.width - 1,
           Math.floor((dx * asset.width) / drawW),
@@ -108,7 +108,7 @@ export const pngNode: NodeSpec = {
         const outA = unitToByte(clamp01((sa / 255) * opacity));
         if (outA === 0) continue;
 
-        const o = (dstY * size + dstX) * 4;
+        const o = (dstY * width + dstX) * 4;
         out[o] = asset.data[so]!;
         out[o + 1] = asset.data[so + 1]!;
         out[o + 2] = asset.data[so + 2]!;

@@ -1,6 +1,7 @@
 import {
   clamp01,
   createEmptyImage,
+  getContextDims,
   hashString,
   unitToByte,
 } from "./types.ts";
@@ -76,17 +77,18 @@ export const circleNode: NodeSpec = {
     },
   ],
   run(_inputs, params, ctx) {
-    const out = createEmptyImage(ctx.size);
-    const radiusPx = (params.radius as number) * ctx.size;
+    const { width, height, shortSide } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
+    const radiusPx = (params.radius as number) * shortSide;
     if (radiusPx <= 0) return out;
 
-    const cx = (params.cx as number) * (ctx.size - 1);
-    const cy = (params.cy as number) * (ctx.size - 1);
+    const cx = (params.cx as number) * (width - 1);
+    const cy = (params.cy as number) * (height - 1);
     const brightness = params.brightness as number;
     const softness = params.softness as number;
 
-    for (let y = 0; y < ctx.size; y++) {
-      for (let x = 0; x < ctx.size; x++) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
         const dist = Math.hypot(x - cx, y - cy);
         if (dist > radiusPx) continue;
         const norm = dist / radiusPx;
@@ -99,7 +101,7 @@ export const circleNode: NodeSpec = {
         const val = brightness * falloff;
         if (val <= 0) continue;
         const lum = unitToByte(val);
-        const o = (y * ctx.size + x) * 4;
+        const o = (y * width + x) * 4;
         out[o] = lum;
         out[o + 1] = lum;
         out[o + 2] = lum;
@@ -177,18 +179,19 @@ export const ringNode: NodeSpec = {
     },
   ],
   run(_inputs, params, ctx) {
-    const out = createEmptyImage(ctx.size);
-    const radiusPx = (params.radius as number) * ctx.size;
-    const halfWidth = ((params.width as number) * ctx.size) * 0.5;
+    const { width, height, shortSide } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
+    const radiusPx = (params.radius as number) * shortSide;
+    const halfWidth = ((params.width as number) * shortSide) * 0.5;
     if (halfWidth <= 0) return out;
 
-    const cx = (params.cx as number) * (ctx.size - 1);
-    const cy = (params.cy as number) * (ctx.size - 1);
+    const cx = (params.cx as number) * (width - 1);
+    const cy = (params.cy as number) * (height - 1);
     const brightness = params.brightness as number;
     const softness = params.softness as number;
 
-    for (let y = 0; y < ctx.size; y++) {
-      for (let x = 0; x < ctx.size; x++) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
         const dr = Math.abs(Math.hypot(x - cx, y - cy) - radiusPx);
         if (dr > halfWidth) continue;
         const norm = dr / halfWidth;
@@ -201,7 +204,7 @@ export const ringNode: NodeSpec = {
         const val = brightness * falloff;
         if (val <= 0) continue;
         const lum = unitToByte(val);
-        const o = (y * ctx.size + x) * 4;
+        const o = (y * width + x) * 4;
         out[o] = lum;
         out[o + 1] = lum;
         out[o + 2] = lum;
@@ -279,7 +282,8 @@ export const noiseNode: NodeSpec = {
     },
   ],
   run(_inputs, params, ctx) {
-    const out = createEmptyImage(ctx.size);
+    const { width, height } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
     const scale = params.scale as number;
     const offsetX = params.offsetX as number;
     const offsetY = params.offsetY as number;
@@ -289,11 +293,11 @@ export const noiseNode: NodeSpec = {
 
     const combinedSeed = (ctx.seed ^ hashString(ctx.nodeId)) >>> 0;
 
-    for (let y = 0; y < ctx.size; y++) {
+    for (let y = 0; y < height; y++) {
       const sy = (y + offsetY) / scale;
       const iy = Math.floor(sy);
       const fy = smoothstep(sy - iy);
-      for (let x = 0; x < ctx.size; x++) {
+      for (let x = 0; x < width; x++) {
         const sx = (x + offsetX) / scale;
         const ix = Math.floor(sx);
         const fx = smoothstep(sx - ix);
@@ -314,7 +318,7 @@ export const noiseNode: NodeSpec = {
             ? clamp01((shaped - threshold) / (1 - threshold))
             : shaped;
         const lum = unitToByte(normalized * brightness);
-        const o = (y * ctx.size + x) * 4;
+        const o = (y * width + x) * 4;
         out[o] = lum;
         out[o + 1] = lum;
         out[o + 2] = lum;

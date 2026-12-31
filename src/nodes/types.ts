@@ -10,6 +10,8 @@ export interface DecodedAsset {
 
 export interface NodeEvalContext {
   readonly size: number;
+  readonly width?: number;
+  readonly height?: number;
   readonly seed: number;
   readonly nodeId: string;
   readonly palette: PaletteRgb;
@@ -134,6 +136,20 @@ export function hashString(text: string): number {
   return h >>> 0;
 }
 
-export function createEmptyImage(size: number): Uint8Array {
-  return new Uint8Array(size * size * 4);
+export function getContextDims(ctx: NodeEvalContext): {
+  readonly width: number;
+  readonly height: number;
+  readonly shortSide: number;
+} {
+  const width = ctx.width ?? ctx.size;
+  const height = ctx.height ?? ctx.size;
+  return {
+    width,
+    height,
+    shortSide: Math.min(width, height),
+  };
+}
+
+export function createEmptyImage(width: number, height: number = width): Uint8Array {
+  return new Uint8Array(width * height * 4);
 }

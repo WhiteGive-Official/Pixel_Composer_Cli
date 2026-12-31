@@ -1,6 +1,7 @@
 import {
   clamp01,
   createEmptyImage,
+  getContextDims,
   hashString,
   luminance,
   unitToByte,
@@ -190,7 +191,8 @@ export const fractalNoiseNode: NodeSpec = {
     },
   ],
   run(_inputs, params, ctx) {
-    const out = createEmptyImage(ctx.size);
+    const { width, height } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
     const scale = params.scale as number;
     const octaves = params.octaves as number;
     const persistence = params.persistence as number;
@@ -215,8 +217,8 @@ export const fractalNoiseNode: NodeSpec = {
       ? Math.round(flowY) * basePeriod * phase
       : (flowY * ctx.frameIndex) / scale;
 
-    for (let y = 0; y < ctx.size; y++) {
-      for (let x = 0; x < ctx.size; x++) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
         let freq = 1;
         let amp = 1;
         let sum = 0;
@@ -242,7 +244,7 @@ export const fractalNoiseNode: NodeSpec = {
             ? clamp01((shaped - threshold) / (1 - threshold))
             : shaped;
         const lum = unitToByte(normalized * brightness);
-        const o = (y * ctx.size + x) * 4;
+        const o = (y * width + x) * 4;
         out[o] = lum;
         out[o + 1] = lum;
         out[o + 2] = lum;
@@ -294,6 +296,7 @@ export const dissolveNode: NodeSpec = {
     },
   ],
   run(inputs, params, ctx) {
+    const { width, height } = getContextDims(ctx);
     const src = inputs.image!;
     const map = inputs.map!;
     const progress = params.progress as number;
@@ -301,12 +304,12 @@ export const dissolveNode: NodeSpec = {
       return new Uint8Array(src);
     }
     if (progress >= 1) {
-      return createEmptyImage(ctx.size);
+      return createEmptyImage(width, height);
     }
 
     const edgeWidth = params.edgeWidth as number;
     const edgeByte = unitToByte(params.edgeBrightness as number);
-    const out = createEmptyImage(ctx.size);
+    const out = createEmptyImage(width, height);
 
     for (let i = 0; i < out.length; i += 4) {
       const sa = src[i + 3]!;
@@ -459,20 +462,19 @@ export const strokeNode: NodeSpec = {
     },
   ],
   run(_inputs, params, ctx) {
-    const size = ctx.size;
-    const out = createEmptyImage(size);
+    const { width, height, shortSide } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
     const brightness = params.brightness as number;
     const trimStart = params.trimStart as number;
     const trimEnd = params.trimEnd as number;
     if (brightness <= 0 || trimEnd <= trimStart) return out;
 
-    const span = size - 1;
-    const x1 = (params.x1 as number) * span;
-    const y1 = (params.y1 as number) * span;
-    const x2 = (params.x2 as number) * span;
-    const y2 = (params.y2 as number) * span;
-    const curvePx = (params.curve as number) * size;
-    const halfMaxW = (params.width as number) * size * 0.5;
+    const x1 = (params.x1 as number) * (width - 1);
+    const y1 = (params.y1 as number) * (height - 1);
+    const x2 = (params.x2 as number) * (width - 1);
+    const y2 = (params.y2 as number) * (height - 1);
+    const curvePx = (params.curve as number) * shortSide;
+    const halfMaxW = (params.width as number) * shortSide * 0.5;
     const taperStart = params.taperStart as number;
     const taperEnd = params.taperEnd as number;
     const softness = params.softness as number;
@@ -485,9 +487,9 @@ export const strokeNode: NodeSpec = {
     if (chord < 1e-4 && Math.abs(curvePx) < 1e-4) {
       const r = Math.max(0.5, halfMaxW);
       const minX = Math.max(0, Math.floor(x1 - r - 1));
-      const maxX = Math.min(size - 1, Math.ceil(x1 + r + 1));
+      const maxX = Math.min(width - 1, Math.ceil(x1 + r + 1));
       const minY = Math.max(0, Math.floor(y1 - r - 1));
-      const maxY = Math.min(size - 1, Math.ceil(y1 + r + 1));
+      const maxY = Math.min(height - 1, Math.ceil(y1 + r + 1));
       for (let y = minY; y <= maxY; y++) {
         for (let x = minX; x <= maxX; x++) {
           const d = Math.hypot(x - x1, y - y1);
@@ -500,7 +502,7 @@ export const strokeNode: NodeSpec = {
                 ? 1
                 : smoothstep(clamp01((1 - norm) / softness));
           const lum = unitToByte(brightness * falloff);
-          const o = (y * size + x) * 4;
+          const o = (y * width + x) * 4;
           out[o] = lum;
           out[o + 1] = lum;
           out[o + 2] = lum;
@@ -553,9 +555,9 @@ export const strokeNode: NodeSpec = {
     }
 
     const x0 = Math.max(0, Math.floor(bbMinX - 1));
-    const x1i = Math.min(size - 1, Math.ceil(bbMaxX + 1));
+    const x1i = Math.min(width - 1, Math.ceil(bbMaxX + 1));
     const y0 = Math.max(0, Math.floor(bbMinY - 1));
-    const y1i = Math.min(size - 1, Math.ceil(bbMaxY + 1));
+    const y1i = Math.min(height - 1, Math.ceil(bbMaxY + 1));
 
     for (let y = y0; y <= y1i; y++) {
       for (let x = x0; x <= x1i; x++) {
@@ -583,7 +585,7 @@ export const strokeNode: NodeSpec = {
         const val = brightness * falloff;
         if (val <= 0) continue;
         const lum = unitToByte(val);
-        const o = (y * size + x) * 4;
+        const o = (y * width + x) * 4;
         out[o] = lum;
         out[o + 1] = lum;
         out[o + 2] = lum;

@@ -327,7 +327,8 @@ function renderGraphNode(
   inputs: Record<string, Uint8Array>,
   frameIndex: number,
   frameCount: number,
-  size: number,
+  width: number,
+  height: number,
   seed: number,
   palette: PaletteRgb,
   assets?: ReadonlyMap<string, DecodedAsset>,
@@ -345,7 +346,9 @@ function renderGraphNode(
     }
   }
   return spec.run(inputs, staticParams, {
-    size,
+    size: Math.min(width, height),
+    width,
+    height,
     seed,
     nodeId: node.id,
     palette,
@@ -369,7 +372,8 @@ function createGraphFrameRenderer(
         inputs,
         index,
         recipe.frames,
-        recipe.size,
+        recipe.width,
+        recipe.height,
         recipe.seed,
         paletteRgb,
         assets,

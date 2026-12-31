@@ -133,6 +133,8 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 | [`examples/orb.json`](examples/orb.json) | `graph` | Loop | P1 cyan-green pulsing orb with branch reuse |
 | [`examples/comet.json`](examples/comet.json) | `graph` | One-shot | P1 warm-gold diagonal comet |
 | [`examples/loop_pulse.json`](examples/loop_pulse.json) | `graph` | Loop | P4.1 cyclic `loop: true` pulsing core & ring wrapping across frame 0 |
+| [`examples/portrait_drift.json`](examples/portrait_drift.json) | `graph` | Loop | P4.2 portrait `64×128` full-frame `displace` (`boundary: "clamp"`) with round moon & ring |
+| [`examples/landscape_horizon.json`](examples/landscape_horizon.json) | `graph` | Loop | P4.2 landscape `128×64` full-frame `displace` (`boundary: "wrap"`) with round sun & halo |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | Loop | P3 original 24×24 PNG prop (`examples/assets/crystal_sword.png`) with rear blue aura & foreground particles |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | spec | — | Azure & emerald fire variant definitions |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | manifest | — | Batch manifest rendering two fire variants + sword glow |
@@ -142,6 +144,12 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 `circle`, `ring`, `noise`, `fractalNoise`, `particles`, `stroke`, `png`, `outline`, `glow`, `blend`, `colorize`, `mask`, `transform`, `displace`, `dissolve`.
 
 Run `node src/cli.ts describe <type>` for authoritative live ports, defaults, ranges, units, and animatability.
+
+## Canvas Dimensions & Boundary Sampling
+
+- `graph` recipes support either square `"size"` or paired `"width"` and `"height"` (integers in `16..256`; mixing `"size"` with `"width"`/`"height"` or omitting one side is rejected). Total pixel budget remains `width × height × frames ≤ 1,048,576` (e.g., `128×256` and `256×128` support up to `32` frames).
+- Normalized `x`/`y` coordinates scale by `width` and `height` separately; `circle` and `ring` radii (plus stroke width/curve and emitter radius) scale by the short side `min(width, height)` so circles stay round on non-square canvases. `png` preserves aspect ratio.
+- `transform` and `displace` accept an optional `"boundary"` enum (`"transparent"` default, `"clamp"`, or `"wrap"`). Sampling stays nearest-neighbor (crisp pixel edges). Note that `"wrap"` sampling prevents out-of-bounds transparent gaps during shifts/warps, but **does NOT by itself make arbitrary artwork spatially tileable**, and spatial tiling is distinct from temporal looping (`"loop": true`).
 
 ## Looping & Keyframe Timing
 

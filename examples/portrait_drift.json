@@ -1,0 +1,135 @@
+{
+  "effect": "graph",
+  "width": 64,
+  "height": 128,
+  "frames": 24,
+  "fps": 12,
+  "seed": 4201,
+  "palette": [
+    "#181B36",
+    "#2F4578",
+    "#639CC7",
+    "#EAF6FF"
+  ],
+  "nodes": [
+    {
+      "id": "sky_base",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 14,
+        "octaves": 3,
+        "persistence": 0.52,
+        "lacunarity": 2,
+        "flowX": 0,
+        "flowY": 1,
+        "loop": true,
+        "period": 4,
+        "contrast": 1.35,
+        "brightness": 0.92,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "warp_field",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 18,
+        "octaves": 2,
+        "persistence": 0.5,
+        "lacunarity": 2,
+        "flowX": 1,
+        "flowY": 0,
+        "loop": true,
+        "period": 4,
+        "contrast": 1.4,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "warped_sky",
+      "type": "displace",
+      "inputs": {
+        "image": "sky_base",
+        "map": "warp_field"
+      },
+      "params": {
+        "strengthX": 5,
+        "strengthY": 6,
+        "boundary": "clamp"
+      }
+    },
+    {
+      "id": "moon",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.28,
+        "radius": 0.16,
+        "brightness": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 4, "value": 0.88, "easing": "easeInOut" },
+            { "frame": 16, "value": 1.0, "easing": "easeInOut" }
+          ]
+        },
+        "softness": 0.25
+      }
+    },
+    {
+      "id": "moon_ring",
+      "type": "ring",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.28,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 2, "value": 0.22, "easing": "easeInOut" },
+            { "frame": 14, "value": 0.28, "easing": "easeInOut" }
+          ]
+        },
+        "width": 0.05,
+        "brightness": 0.72,
+        "softness": 0.4
+      }
+    },
+    {
+      "id": "with_moon",
+      "type": "blend",
+      "inputs": {
+        "base": "warped_sky",
+        "layer": "moon"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "combined",
+      "type": "blend",
+      "inputs": {
+        "base": "with_moon",
+        "layer": "moon_ring"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.55
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "combined"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.05,
+        "alphaThreshold": 0
+      }
+    }
+  ],
+  "output": "out"
+}

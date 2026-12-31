@@ -17,6 +17,7 @@ import {
 } from "./engine.ts";
 import type { VariantSpec } from "./engine.ts";
 import { searchPresets } from "./presets.ts";
+import { getRecipeDimensions } from "./recipe.ts";
 import { resolveSafeWritePath } from "./security.ts";
 
 class CliUsageError extends Error {
@@ -201,7 +202,9 @@ function handleValidate(argv: readonly string[]): void {
       ok: true,
       valid: true,
       effect: recipe.effect,
-      size: recipe.size,
+      ...(recipe.width === recipe.height ? { size: recipe.width } : {}),
+      width: recipe.width,
+      height: recipe.height,
       frames: recipe.frames,
       fps: recipe.fps,
       seed: recipe.seed,
@@ -218,6 +221,8 @@ function handleValidate(argv: readonly string[]): void {
     valid: true,
     effect: recipe.effect,
     size: recipe.size,
+    width: recipe.size,
+    height: recipe.size,
     frames: recipe.frames,
     fps: recipe.fps,
     seed: recipe.seed,
@@ -240,10 +245,13 @@ function handleRender(argv: readonly string[]): void {
     },
   );
   const { recipe } = validated;
+  const { width, height } = getRecipeDimensions(recipe);
   writeJson({
     ok: true,
     effect: recipe.effect,
-    size: recipe.size,
+    ...(width === height ? { size: width } : {}),
+    width,
+    height,
     frames: recipe.frames,
     fps: recipe.fps,
     seed: recipe.seed,

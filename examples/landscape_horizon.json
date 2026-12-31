@@ -1,0 +1,129 @@
+{
+  "effect": "graph",
+  "width": 128,
+  "height": 64,
+  "frames": 24,
+  "fps": 12,
+  "seed": 4202,
+  "palette": [
+    "#203052",
+    "#3F6694",
+    "#82BDD6",
+    "#F2FAFF"
+  ],
+  "nodes": [
+    {
+      "id": "clouds",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 14,
+        "octaves": 3,
+        "persistence": 0.55,
+        "lacunarity": 2,
+        "flowX": 1,
+        "flowY": 0,
+        "loop": true,
+        "period": 4,
+        "contrast": 1.4,
+        "brightness": 0.95,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "ripple_map",
+      "type": "fractalNoise",
+      "params": {
+        "scale": 16,
+        "octaves": 2,
+        "persistence": 0.5,
+        "lacunarity": 2,
+        "flowX": 0,
+        "flowY": 1,
+        "loop": true,
+        "period": 4,
+        "contrast": 1.2,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "warped_clouds",
+      "type": "displace",
+      "inputs": {
+        "image": "clouds",
+        "map": "ripple_map"
+      },
+      "params": {
+        "strengthX": 6,
+        "strengthY": 4,
+        "boundary": "wrap"
+      }
+    },
+    {
+      "id": "sun",
+      "type": "circle",
+      "params": {
+        "cx": 0.72,
+        "cy": 0.42,
+        "radius": 0.19,
+        "brightness": 0.98,
+        "softness": 0.2
+      }
+    },
+    {
+      "id": "sun_halo",
+      "type": "ring",
+      "params": {
+        "cx": 0.72,
+        "cy": 0.42,
+        "radius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 6, "value": 0.24, "easing": "easeInOut" },
+            { "frame": 18, "value": 0.31, "easing": "easeInOut" }
+          ]
+        },
+        "width": 0.055,
+        "brightness": 0.68,
+        "softness": 0.35
+      }
+    },
+    {
+      "id": "with_sun",
+      "type": "blend",
+      "inputs": {
+        "base": "warped_clouds",
+        "layer": "sun"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "combined",
+      "type": "blend",
+      "inputs": {
+        "base": "with_sun",
+        "layer": "sun_halo"
+      },
+      "params": {
+        "mode": "add",
+        "opacity": 0.5
+      }
+    },
+    {
+      "id": "out",
+      "type": "colorize",
+      "inputs": {
+        "image": "combined"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.0,
+        "alphaThreshold": 0
+      }
+    }
+  ],
+  "output": "out"
+}

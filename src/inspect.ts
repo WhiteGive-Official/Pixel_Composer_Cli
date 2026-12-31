@@ -2,7 +2,7 @@ import { isTrackObject } from "./animation.ts";
 import { encodePng } from "./export.ts";
 import { getNodeSpec } from "./nodes/index.ts";
 import type { DecodedAsset } from "./nodes/index.ts";
-import { parseRecipe } from "./recipe.ts";
+import { getRecipeDimensions, parseRecipe } from "./recipe.ts";
 import type { Recipe } from "./recipe.ts";
 import { createRenderer } from "./render.ts";
 
@@ -87,6 +87,8 @@ export interface LoopSeamReport {
 }
 
 export interface AnalysisReport {
+  readonly width: number;
+  readonly height: number;
   readonly size: number;
   readonly frames: readonly FrameMetrics[];
   readonly summary: AnalysisSummary;
@@ -224,13 +226,15 @@ export function renderPreview(
 
   const background: "dark" | "transparent" = options?.background ?? "dark";
   const draw = createRenderer(recipe, assets);
-  const cell = recipe.size * scale;
+  const { width: frameW, height: frameH } = getRecipeDimensions(recipe);
+  const cellW = frameW * scale;
+  const cellH = frameH * scale;
   const pad = layout === "sheet" && background === "dark" && scale > 1 ? 4 : 0;
   const width =
     layout === "single"
-      ? cell
-      : frameIndices.length * cell + (frameIndices.length + 1) * pad;
-  const height = layout === "single" ? cell : cell + pad * 2;
+      ? cellW
+      : frameIndices.length * cellW + (frameIndices.length + 1) * pad;
+  const height = layout === "single" ? cellH : cellH + pad * 2;
   const out = new Uint8Array(width * height * 4);
 
   if (background === "dark") {
@@ -247,12 +251,12 @@ export function renderPreview(
   for (let i = 0; i < frameIndices.length; i++) {
     const idx = frameIndices[i]!;
     const rgba = draw(idx);
-    const ox = layout === "single" ? 0 : pad + i * (cell + pad);
+    const ox = layout === "single" ? 0 : pad + i * (cellW + pad);
     const oy = layout === "single" ? 0 : pad;
 
     if (background === "dark" && pad > 0) {
-      for (let y = 0; y < cell; y++) {
-        for (let x = 0; x < cell; x++) {
+      for (let y = 0; y < cellH; y++) {
+        for (let x = 0; x < cellW; x++) {
           const o = ((oy + y) * width + (ox + x)) * 4;
           out[o] = 0x1b;
           out[o + 1] = 0x18;
@@ -262,9 +266,9 @@ export function renderPreview(
       }
     }
 
-    for (let y = 0; y < recipe.size; y++) {
-      for (let x = 0; x < recipe.size; x++) {
-        const so = (y * recipe.size + x) * 4;
+    for (let y = 0; y < frameH; y++) {
+      for (let x = 0; x < frameW; x++) {
+        const so = (y * frameW + x) * 4;
         const sa = rgba[so + 3]!;
         if (sa === 0) continue;
         const sr = rgba[so]!;
@@ -291,7 +295,7 @@ export function renderPreview(
       }
     }
 
-    rects.push({ index: idx, x: ox, y: oy, width: cell, height: cell });
+    rects.push({ index: idx, x: ox, y: oy, width: cellW, height: cellH });
   }
 
   return {
@@ -534,8 +538,8 @@ export function analyzeFrames(
 ): AnalysisReport {
   const indices = parseFrameSelection(frameSpec, recipe.frames, "all");
   const draw = createRenderer(recipe, assets);
-  const size = recipe.size;
-  const totalPixels = size * size;
+  const { width: frameWidth, height: frameHeight } = getRecipeDimensions(recipe);
+  const totalPixels = frameWidth * frameHeight;
   const frameMetrics: FrameMetrics[] = [];
   const emptyFrames: number[] = [];
   const edgeTouchingFrames: number[] = [];
@@ -567,14 +571,14 @@ export function analyzeFrames(
     }
 
     let opaque = 0;
-    let minX = size;
-    let minY = size;
+    let minX = frameWidth;
+    let minY = frameHeight;
     let maxX = -1;
     let maxY = -1;
 
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        if (rgba[(y * size + x) * 4 + 3]! === 0) continue;
+    for (let y = 0; y < frameHeight; y++) {
+      for (let x = 0; x < frameWidth; x++) {
+        if (rgba[(y * frameWidth + x) * 4 + 3]! === 0) continue;
         opaque++;
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
@@ -605,8 +609,8 @@ export function analyzeFrames(
     const margins = {
       left: minX,
       top: minY,
-      right: size - 1 - maxX,
-      bottom: size - 1 - maxY,
+      right: frameWidth - 1 - maxX,
+      bottom: frameHeight - 1 - maxY,
     };
     const frameMinMargin = Math.min(
       margins.left,
@@ -648,7 +652,9 @@ export function analyzeFrames(
   );
 
   return {
-    size,
+    width: frameWidth,
+    height: frameHeight,
+    size: recipe.size,
     frames: frameMetrics,
     summary: {
       frameCount: recipe.frames,

@@ -3,6 +3,7 @@ import {
   byteToUnit,
   clamp01,
   createEmptyImage,
+  getContextDims,
   luminance,
   unitToByte,
 } from "./types.ts";
@@ -71,23 +72,23 @@ export const outlineNode: NodeSpec = {
     const alphaByte = unitToByte(params.alpha as number);
     const threshByte = Math.max(1, Math.round((params.threshold as number) * 255));
     const useEight = params.mode === "eight";
-    const size = ctx.size;
+    const { width: w, height: h } = getContextDims(ctx);
 
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const o = (y * size + x) * 4;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 4;
         if (src[o + 3]! >= threshByte) continue;
 
         let hit = false;
         for (let dy = -width; dy <= width && !hit; dy++) {
           const ny = y + dy;
-          if (ny < 0 || ny >= size) continue;
+          if (ny < 0 || ny >= h) continue;
           for (let dx = -width; dx <= width; dx++) {
             if (dx === 0 && dy === 0) continue;
             if (!useEight && Math.abs(dx) + Math.abs(dy) > width) continue;
             const nx = x + dx;
-            if (nx < 0 || nx >= size) continue;
-            if (src[(ny * size + nx) * 4 + 3]! >= threshByte) {
+            if (nx < 0 || nx >= w) continue;
+            if (src[(ny * w + nx) * 4 + 3]! >= threshByte) {
               hit = true;
               break;
             }
@@ -134,7 +135,7 @@ export const glowNode: NodeSpec = {
   ],
   run(inputs, params, ctx) {
     const src = inputs.image!;
-    const size = ctx.size;
+    const { width, height } = getContextDims(ctx);
     const radius = params.radius as number;
     const intensity = params.intensity as number;
     if (intensity <= 0) {
@@ -154,9 +155,9 @@ export const glowNode: NodeSpec = {
       }
     }
 
-    const out = createEmptyImage(size);
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
+    const out = createEmptyImage(width, height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
         let sumR = 0;
         let sumG = 0;
         let sumB = 0;
@@ -166,8 +167,8 @@ export const glowNode: NodeSpec = {
           const entry = kernel[k]!;
           const nx = x + entry.dx;
           const ny = y + entry.dy;
-          if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
-          const so = (ny * size + nx) * 4;
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+          const so = (ny * width + nx) * 4;
           const sa = src[so + 3]! / 255;
           if (sa === 0) continue;
           const wa = entry.w * sa;
@@ -178,7 +179,7 @@ export const glowNode: NodeSpec = {
         }
 
         const glowA = clamp01((sumA / weightSum) * intensity * 1.45);
-        const o = (y * size + x) * 4;
+        const o = (y * width + x) * 4;
         const srcA = src[o + 3]! / 255;
 
         if (glowA <= 0.002 && srcA <= 0) continue;
@@ -242,7 +243,8 @@ export const blendNode: NodeSpec = {
     const layer = inputs.layer!;
     const mode = params.mode as string;
     const opacity = params.opacity as number;
-    const out = createEmptyImage(ctx.size);
+    const { width, height } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
 
     for (let i = 0; i < out.length; i += 4) {
       const ba = base[i + 3]! / 255;
@@ -337,16 +339,16 @@ export const colorizeNode: NodeSpec = {
   ],
   run(inputs, params, ctx) {
     const src = inputs.image!;
-    const out = createEmptyImage(ctx.size);
+    const { width, height } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
     const mode = params.mode as string;
     const gamma = params.gamma as number;
     const alphaThreshold = params.alphaThreshold as number;
     const pal = ctx.palette;
-    const size = ctx.size;
 
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const o = (y * size + x) * 4;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const o = (y * width + x) * 4;
         const aByte = src[o + 3]!;
         if (aByte === 0) continue;
         const a = byteToUnit(aByte);
@@ -434,7 +436,8 @@ export const maskNode: NodeSpec = {
     const invert = params.invert as boolean;
     const strength = params.strength as number;
     const threshold = params.threshold as number;
-    const out = createEmptyImage(ctx.size);
+    const { width, height } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
 
     for (let i = 0; i < out.length; i += 4) {
       const sa = src[i + 3]!;

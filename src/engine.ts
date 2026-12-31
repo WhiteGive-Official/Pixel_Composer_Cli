@@ -45,6 +45,8 @@ export interface RecipeOverrides {
   readonly fps?: number;
   readonly frames?: number;
   readonly size?: number;
+  readonly width?: number;
+  readonly height?: number;
   readonly nodeParams?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 }
 
@@ -93,6 +95,8 @@ const ALLOWED_OVERRIDE_KEYS = new Set([
   "fps",
   "frames",
   "size",
+  "width",
+  "height",
   "nodeParams",
 ]);
 
@@ -400,7 +404,29 @@ export function applyRecipeOverrides(
   }
   if (overrides.fps !== undefined) cloned.fps = overrides.fps;
   if (overrides.frames !== undefined) cloned.frames = overrides.frames;
-  if (overrides.size !== undefined) cloned.size = overrides.size;
+
+  const hasOvrSize = overrides.size !== undefined;
+  const hasOvrWidth = overrides.width !== undefined;
+  const hasOvrHeight = overrides.height !== undefined;
+  if (hasOvrSize && (hasOvrWidth || hasOvrHeight)) {
+    throw new Error(
+      'cannot mix "size" with "width"/"height" in overrides; specify either "size" or paired "width" and "height"',
+    );
+  }
+  if (hasOvrWidth !== hasOvrHeight) {
+    throw new Error(
+      'Overrides "width" and "height" must be provided together as a pair',
+    );
+  }
+  if (hasOvrSize) {
+    delete cloned.width;
+    delete cloned.height;
+    cloned.size = overrides.size;
+  } else if (hasOvrWidth && hasOvrHeight) {
+    delete cloned.size;
+    cloned.width = overrides.width;
+    cloned.height = overrides.height;
+  }
 
   if (overrides.nodeParams !== undefined) {
     if (cloned.effect !== "graph" || !Array.isArray(cloned.nodes)) {

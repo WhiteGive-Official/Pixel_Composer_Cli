@@ -25,6 +25,7 @@ Never guess node names, port names, or parameter bounds.
   - **MCP**: `pixelfx_copy_preset`
   - **CLI**: `node src/cli.ts preset-copy fire --out work/my_fire.json`
 - To decorate an existing transparent PNG sprite (weapon, character, prop), use a `graph` recipe with a `png` source node (`params.path` relative to the recipe file directory, `fit`: `"contain"` or `"center"`). Place background glow/halos under the sprite with `blend` (`normal`) and foreground particles on top with `blend` (`add`). Never overwrite the source PNG or source recipe.
+- Rectangular `graph` canvases accept paired `"width"` and `"height"` (16..256, never mixed with `"size"`, budget `width * height * frames <= 1,048,576`). Normalized coordinates scale per axis; `circle`/`ring` radii use the short side. For full-frame drifting/warping backgrounds, set `boundary: "clamp"` or `"wrap"` on `transform`/`displace` instead of zooming to crop edges (do not claim `"wrap"` alone makes arbitrary art spatially tileable).
 
 ## 3. Validate Before Rendering
 

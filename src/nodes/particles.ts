@@ -1,6 +1,7 @@
 import {
   clamp01,
   createEmptyImage,
+  getContextDims,
   hashString,
   unitToByte,
 } from "./types.ts";
@@ -221,18 +222,18 @@ export const particlesNode: NodeSpec = {
     },
   ],
   run(_inputs, params, ctx) {
-    const out = createEmptyImage(ctx.size);
+    const { width, height, shortSide } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
     const brightness = params.brightness as number;
     if (brightness <= 0) return out;
 
     const mode = params.mode as string;
-    const size = ctx.size;
     const frameCount = Math.max(1, ctx.frameCount);
     const frameIndex = ctx.frameIndex;
 
-    const emitX = (params.x as number) * (size - 1);
-    const emitY = (params.y as number) * (size - 1);
-    const emitRadiusPx = (params.emitRadius as number) * size;
+    const emitX = (params.x as number) * (width - 1);
+    const emitY = (params.y as number) * (height - 1);
+    const emitRadiusPx = (params.emitRadius as number) * shortSide;
     const count = params.count as number;
     const dirRad = (params.direction as number) * DEG_TO_RAD;
     const spreadRad = (params.spread as number) * DEG_TO_RAD;
@@ -297,9 +298,9 @@ export const particlesNode: NodeSpec = {
 
       const rCeil = Math.ceil(radius);
       const minX = Math.max(0, Math.floor(px - rCeil));
-      const maxX = Math.min(size - 1, Math.ceil(px + rCeil));
+      const maxX = Math.min(width - 1, Math.ceil(px + rCeil));
       const minY = Math.max(0, Math.floor(py - rCeil));
-      const maxY = Math.min(size - 1, Math.ceil(py + rCeil));
+      const maxY = Math.min(height - 1, Math.ceil(py + rCeil));
 
       const lumByte = unitToByte(pLum);
       const alphaByte = unitToByte(pAlpha);
@@ -312,7 +313,7 @@ export const particlesNode: NodeSpec = {
           } else if (dist > radius) {
             continue;
           }
-          const o = (y * size + x) * 4;
+          const o = (y * width + x) * 4;
           if (lumByte > out[o]!) {
             out[o] = lumByte;
             out[o + 1] = lumByte;

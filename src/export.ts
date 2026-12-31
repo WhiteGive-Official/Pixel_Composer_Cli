@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { GifWriter } from "omggif";
 import { PNG } from "pngjs";
+import { getRecipeDimensions } from "./recipe.ts";
 import type { Recipe } from "./recipe.ts";
 
 export interface FrameRect {
@@ -65,16 +66,17 @@ export function encodePng(rgba: Uint8Array, width: number, height: number): Buff
 
 export function composeSpritesheet(
   frames: readonly Uint8Array[],
-  size: number,
+  frameWidth: number,
+  frameHeight: number = frameWidth,
 ): { readonly width: number; readonly height: number; readonly rgba: Uint8Array } {
   if (frames.length === 0) {
     throw new RangeError("Cannot compose spritesheet from 0 frames");
   }
-  const expectedFrameLen = size * size * 4;
-  const width = size * frames.length;
-  const height = size;
+  const expectedFrameLen = frameWidth * frameHeight * 4;
+  const width = frameWidth * frames.length;
+  const height = frameHeight;
   const out = new Uint8Array(width * height * 4);
-  const rowBytes = size * 4;
+  const rowBytes = frameWidth * 4;
   const sheetRowBytes = width * 4;
 
   for (let i = 0; i < frames.length; i++) {
@@ -85,7 +87,7 @@ export function composeSpritesheet(
       );
     }
     const dstXOffset = i * rowBytes;
-    for (let y = 0; y < size; y++) {
+    for (let y = 0; y < frameHeight; y++) {
       const srcStart = y * rowBytes;
       const dstStart = y * sheetRowBytes + dstXOffset;
       out.set(frame.subarray(srcStart, srcStart + rowBytes), dstStart);
@@ -325,15 +327,16 @@ export function formatFrameFileName(index: number, frameCount: number): string {
 }
 
 export function buildMetadata(recipe: Recipe): Metadata {
+  const { width, height } = getRecipeDimensions(recipe);
   const frames: FrameRect[] = [];
   for (let i = 0; i < recipe.frames; i++) {
     frames.push({
       index: i,
       file: `frames/${formatFrameFileName(i, recipe.frames)}`,
-      x: i * recipe.size,
+      x: i * width,
       y: 0,
-      width: recipe.size,
-      height: recipe.size,
+      width,
+      height,
     });
   }
   const frameDelaysCs = computeGifFrameDelaysCs(recipe.frames, recipe.fps);
@@ -341,16 +344,16 @@ export function buildMetadata(recipe: Recipe): Metadata {
   const durationMs = frameDelaysMs.reduce((sum, ms) => sum + ms, 0);
   return {
     effect: recipe.effect,
-    frameWidth: recipe.size,
-    frameHeight: recipe.size,
+    frameWidth: width,
+    frameHeight: height,
     frameCount: recipe.frames,
     fps: recipe.fps,
     seed: recipe.seed,
     palette: recipe.palette,
     spritesheet: {
       file: "spritesheet.png",
-      width: recipe.size * recipe.frames,
-      height: recipe.size,
+      width: width * recipe.frames,
+      height,
       layout: "horizontal",
     },
     preview: {
@@ -375,6 +378,7 @@ export function exportArtifacts(
     );
   }
 
+  const { width, height } = getRecipeDimensions(recipe);
   // Never clear or remove existing files in outDir.
   const resolvedOut = path.resolve(outDir);
   const framesDir = path.join(resolvedOut, "frames");
@@ -384,16 +388,16 @@ export function exportArtifacts(
   for (let i = 0; i < frames.length; i++) {
     const fileName = formatFrameFileName(i, recipe.frames);
     const framePath = path.join(framesDir, fileName);
-    const pngBuf = encodePng(frames[i]!, recipe.size, recipe.size);
+    const pngBuf = encodePng(frames[i]!, width, height);
     fs.writeFileSync(framePath, pngBuf);
     framePaths.push(path.join(outDir, "frames", fileName).replace(/\\/g, "/"));
   }
 
-  const sheet = composeSpritesheet(frames, recipe.size);
+  const sheet = composeSpritesheet(frames, width, height);
   const sheetPath = path.join(resolvedOut, "spritesheet.png");
   fs.writeFileSync(sheetPath, encodePng(sheet.rgba, sheet.width, sheet.height));
 
-  const gifBuf = encodeGif(frames, recipe.size, recipe.size, recipe.fps);
+  const gifBuf = encodeGif(frames, width, height, recipe.fps);
   const previewPath = path.join(resolvedOut, "preview.gif");
   fs.writeFileSync(previewPath, gifBuf);
 

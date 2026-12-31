@@ -39,6 +39,8 @@ export interface ShockwaveRecipe {
 export interface GraphRecipe {
   readonly effect: "graph";
   readonly size: number;
+  readonly width: number;
+  readonly height: number;
   readonly frames: number;
   readonly fps: number;
   readonly seed: number;
@@ -67,7 +69,7 @@ const COMMON_KEYS = new Set([
   "palette",
 ]);
 
-const GRAPH_KEYS = new Set([...COMMON_KEYS, "nodes", "output"]);
+const GRAPH_KEYS = new Set([...COMMON_KEYS, "width", "height", "nodes", "output"]);
 const NODE_KEYS = new Set(["id", "type", "inputs", "params"]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -96,7 +98,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function validateIntegerField(
   obj: Record<string, unknown>,
-  key: "size" | "frames" | "fps" | "seed",
+  key: "size" | "width" | "height" | "frames" | "fps" | "seed",
   issues: string[],
 ): number | undefined {
   if (!Object.hasOwn(obj, key)) {
@@ -104,7 +106,11 @@ function validateIntegerField(
     return undefined;
   }
   const raw = obj[key];
-  const { min, max } = RECIPE_LIMITS[key];
+  const limits =
+    key === "width" || key === "height"
+      ? RECIPE_LIMITS.size
+      : RECIPE_LIMITS[key];
+  const { min, max } = limits;
   if (typeof raw !== "number" || !Number.isFinite(raw) || !Number.isInteger(raw)) {
     issues.push(`field "${key}" must be an integer between ${min} and ${max}`);
     return undefined;
@@ -470,17 +476,47 @@ export function parseRecipe(value: unknown): Recipe {
     }
   }
 
-  const size = validateIntegerField(value, "size", issues);
+  let width: number | undefined;
+  let height: number | undefined;
+  let size: number | undefined;
+
+  if (effect === "graph") {
+    const hasSize = Object.hasOwn(value, "size");
+    const hasWidth = Object.hasOwn(value, "width");
+    const hasHeight = Object.hasOwn(value, "height");
+    if (hasSize && (hasWidth || hasHeight)) {
+      issues.push('cannot mix "size" with "width"/"height"; specify either "size" or paired "width" and "height"');
+    } else if (hasWidth !== hasHeight) {
+      issues.push('"width" and "height" must be provided together');
+    } else if (!hasSize && !hasWidth) {
+      issues.push('missing required field "size" (or paired "width" and "height")');
+    } else if (hasSize) {
+      size = validateIntegerField(value, "size", issues);
+      width = size;
+      height = size;
+    } else {
+      width = validateIntegerField(value, "width", issues);
+      height = validateIntegerField(value, "height", issues);
+      if (width !== undefined && height !== undefined) {
+        size = Math.min(width, height);
+      }
+    }
+  } else {
+    size = validateIntegerField(value, "size", issues);
+    width = size;
+    height = size;
+  }
+
   const frames = validateIntegerField(value, "frames", issues);
   const fps = validateIntegerField(value, "fps", issues);
   const seed = validateIntegerField(value, "seed", issues);
   const palette = validatePalette(value, issues);
 
-  if (size !== undefined && frames !== undefined) {
-    const totalPixels = size * size * frames;
+  if (width !== undefined && height !== undefined && frames !== undefined) {
+    const totalPixels = width * height * frames;
     if (totalPixels > RECIPE_LIMITS.maxTotalPixels) {
       issues.push(
-        `total pixel count ${size}x${size}x${frames} (${totalPixels}) exceeds limit ${RECIPE_LIMITS.maxTotalPixels}`,
+        `total pixel count ${width}x${height}x${frames} (${totalPixels}) exceeds limit ${RECIPE_LIMITS.maxTotalPixels}`,
       );
     }
   }
@@ -491,6 +527,8 @@ export function parseRecipe(value: unknown): Recipe {
     if (
       issues.length > 0 ||
       size === undefined ||
+      width === undefined ||
+      height === undefined ||
       frames === undefined ||
       fps === undefined ||
       seed === undefined ||
@@ -503,6 +541,8 @@ export function parseRecipe(value: unknown): Recipe {
     const recipe: GraphRecipe = Object.freeze({
       effect: "graph",
       size,
+      width,
+      height,
       frames,
       fps,
       seed,
@@ -518,6 +558,8 @@ export function parseRecipe(value: unknown): Recipe {
     issues.length > 0 ||
     effect !== "shockwave" ||
     size === undefined ||
+    width === undefined ||
+    height === undefined ||
     frames === undefined ||
     fps === undefined ||
     seed === undefined ||
@@ -534,6 +576,16 @@ export function parseRecipe(value: unknown): Recipe {
     seed,
     palette,
   });
+}
+
+export function getRecipeDimensions(recipe: Recipe): {
+  readonly width: number;
+  readonly height: number;
+} {
+  if (recipe.effect === "graph") {
+    return { width: recipe.width, height: recipe.height };
+  }
+  return { width: recipe.size, height: recipe.size };
 }
 
 export function hasCompiledGraph(recipe: GraphRecipe): boolean {

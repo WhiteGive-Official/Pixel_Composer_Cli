@@ -1,7 +1,21 @@
-import { createEmptyImage, luminance } from "./types.ts";
+import { createEmptyImage, getContextDims, luminance } from "./types.ts";
 import type { NodeSpec } from "./types.ts";
 
 const DEG_TO_RAD = Math.PI / 180;
+const BOUNDARY_MODES = ["transparent", "clamp", "wrap"] as const;
+export type BoundaryMode = (typeof BOUNDARY_MODES)[number];
+
+function sampleCoord(coord: number, limit: number, boundary: BoundaryMode): number {
+  if (coord >= 0 && coord < limit) return coord;
+  if (boundary === "clamp") {
+    return coord < 0 ? 0 : limit - 1;
+  }
+  if (boundary === "wrap") {
+    const mod = coord % limit;
+    return mod < 0 ? mod + limit : mod === 0 ? 0 : mod;
+  }
+  return -1;
+}
 
 export const transformNode: NodeSpec = {
   type: "transform",
@@ -79,6 +93,16 @@ export const transformNode: NodeSpec = {
       animatable: false,
       description: "Normalized pivot Y coordinate (0.5 = center).",
     },
+    {
+      name: "boundary",
+      type: "enum",
+      default: "transparent",
+      values: [...BOUNDARY_MODES],
+      unit: "none",
+      animatable: false,
+      description:
+        "Out-of-bounds sampling mode: transparent (default), clamp (repeat edge pixel), or wrap (periodic modulo; does not by itself guarantee seamless spatial tiling).",
+    },
   ],
   run(inputs, params, ctx) {
     const src = inputs.image!;
@@ -87,6 +111,7 @@ export const transformNode: NodeSpec = {
     const angleDeg = params.angle as number;
     const scaleX = params.scaleX as number;
     const scaleY = params.scaleY as number;
+    const boundary = (params.boundary as BoundaryMode | undefined) ?? "transparent";
 
     if (
       offsetX === 0 &&
@@ -98,29 +123,31 @@ export const transformNode: NodeSpec = {
       return new Uint8Array(src);
     }
 
-    const size = ctx.size;
-    const out = createEmptyImage(size);
-    const ax = (params.anchorX as number) * (size - 1);
-    const ay = (params.anchorY as number) * (size - 1);
-    const tx = offsetX * size;
-    const ty = offsetY * size;
+    const { width, height } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
+    const ax = (params.anchorX as number) * (width - 1);
+    const ay = (params.anchorY as number) * (height - 1);
+    const tx = offsetX * width;
+    const ty = offsetY * height;
     const rad = angleDeg * DEG_TO_RAD;
     const cosA = Math.cos(rad);
     const sinA = Math.sin(rad);
 
-    for (let y = 0; y < size; y++) {
+    for (let y = 0; y < height; y++) {
       const ry = y - ay - ty;
-      for (let x = 0; x < size; x++) {
+      for (let x = 0; x < width; x++) {
         const rx = x - ax - tx;
         // Inverse of CW rotation: [cos, sin; -sin, cos]
         const dx = rx * cosA + ry * sinA;
         const dy = -rx * sinA + ry * cosA;
-        const sx = Math.round(dx / scaleX + ax);
-        const sy = Math.round(dy / scaleY + ay);
-        if (sx < 0 || sx >= size || sy < 0 || sy >= size) continue;
-        const so = (sy * size + sx) * 4;
+        const rawX = Math.round(dx / scaleX + ax);
+        const rawY = Math.round(dy / scaleY + ay);
+        const sx = sampleCoord(rawX, width, boundary);
+        const sy = sampleCoord(rawY, height, boundary);
+        if (sx < 0 || sy < 0) continue;
+        const so = (sy * width + sx) * 4;
         if (src[so + 3] === 0) continue;
-        const o = (y * size + x) * 4;
+        const o = (y * width + x) * 4;
         out[o] = src[so]!;
         out[o + 1] = src[so + 1]!;
         out[o + 2] = src[so + 2]!;
@@ -164,32 +191,45 @@ export const displaceNode: NodeSpec = {
       animatable: true,
       description: "Maximum vertical pixel displacement at map luminance 0 or 1.",
     },
+    {
+      name: "boundary",
+      type: "enum",
+      default: "transparent",
+      values: [...BOUNDARY_MODES],
+      unit: "none",
+      animatable: false,
+      description:
+        "Out-of-bounds sampling mode: transparent (default), clamp (repeat edge pixel), or wrap (periodic modulo; does not by itself guarantee seamless spatial tiling).",
+    },
   ],
   run(inputs, params, ctx) {
     const src = inputs.image!;
     const map = inputs.map!;
     const strengthX = params.strengthX as number;
     const strengthY = params.strengthY as number;
+    const boundary = (params.boundary as BoundaryMode | undefined) ?? "transparent";
     if (strengthX === 0 && strengthY === 0) {
       return new Uint8Array(src);
     }
 
-    const size = ctx.size;
-    const out = createEmptyImage(size);
+    const { width, height } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
 
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const o = (y * size + x) * 4;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const o = (y * width + x) * 4;
         const ma = map[o + 3]! / 255;
-        let sx = x;
-        let sy = y;
+        let rawX = x;
+        let rawY = y;
         if (ma > 0) {
           const delta = (luminance(map[o]!, map[o + 1]!, map[o + 2]!) - 0.5) * 2 * ma;
-          sx = Math.round(x - delta * strengthX);
-          sy = Math.round(y - delta * strengthY);
+          rawX = Math.round(x - delta * strengthX);
+          rawY = Math.round(y - delta * strengthY);
         }
-        if (sx < 0 || sx >= size || sy < 0 || sy >= size) continue;
-        const so = (sy * size + sx) * 4;
+        const sx = sampleCoord(rawX, width, boundary);
+        const sy = sampleCoord(rawY, height, boundary);
+        if (sx < 0 || sy < 0) continue;
+        const so = (sy * width + sx) * 4;
         if (src[so + 3] === 0) continue;
         out[o] = src[so]!;
         out[o + 1] = src[so + 1]!;

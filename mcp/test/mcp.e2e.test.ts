@@ -29,6 +29,10 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
     path.join(REPO_ROOT, "examples", "sword_glow.json"),
     path.join(workDir, "sword_glow.json"),
   );
+  fs.copyFileSync(
+    path.join(REPO_ROOT, "examples", "portrait_drift.json"),
+    path.join(workDir, "portrait_drift.json"),
+  );
 
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -147,6 +151,57 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
     assert.equal(cliAnalyzeRes.status, 0, cliAnalyzeRes.stderr);
     const cliAnalyze = JSON.parse(cliAnalyzeRes.stdout.trim()) as { loopSeam: unknown };
     assert.deepEqual(mcpAnalyze.loopSeam, cliAnalyze.loopSeam);
+
+    // 3c. Rectangular portrait recipe works identically across MCP validate, preview, and analyze
+    const rectValRes = await client.callTool({
+      name: "pixelfx_validate",
+      arguments: { recipePath: "portrait_drift.json" },
+    });
+    assert.equal(Boolean(rectValRes.isError), false);
+    const rectVal = JSON.parse(
+      (rectValRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { width: number; height: number; size?: number };
+    assert.equal(rectVal.width, 64);
+    assert.equal(rectVal.height, 128);
+    assert.equal(rectVal.size, undefined);
+
+    const rectPrevRes = await client.callTool({
+      name: "pixelfx_preview",
+      arguments: {
+        recipePath: "portrait_drift.json",
+        frames: [0],
+        scale: 1,
+        layout: "single",
+        background: "transparent",
+      },
+    });
+    assert.equal(Boolean(rectPrevRes.isError), false);
+    const rectImg = (rectPrevRes.content as Array<{ type: string; data?: string; mimeType?: string }>).find(
+      (c) => c.type === "image",
+    );
+    assert.ok(rectImg?.data);
+    const cliRectPng = path.join(outDir, "cli_portrait_f0.png");
+    const cliRectRes = spawnSync(
+      process.execPath,
+      [
+        CLI_PATH,
+        "preview",
+        path.join(workDir, "portrait_drift.json"),
+        "--out",
+        cliRectPng,
+        "--frames",
+        "0",
+        "--scale",
+        "1",
+        "--layout",
+        "single",
+        "--bg",
+        "transparent",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(cliRectRes.status, 0, cliRectRes.stderr);
+    assert.equal(Buffer.from(rectImg.data, "base64").equals(fs.readFileSync(cliRectPng)), true);
 
     // 4. Copy preset & render inside outRoot
     const copyRes = await client.callTool({

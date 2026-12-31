@@ -20,6 +20,7 @@ import {
   validateRecipeValue,
 } from "../../src/engine.ts";
 import type { VariantSpec } from "../../src/engine.ts";
+import { getRecipeDimensions } from "../../src/recipe.ts";
 import { resolveSafeReadPath, resolveSafeWritePath } from "../../src/security.ts";
 
 function parseServerRoots(argv: readonly string[]): {
@@ -175,11 +176,14 @@ server.tool(
         rootOpts,
       );
       const r = validated.recipe;
+      const { width, height } = getRecipeDimensions(r);
       return okJson({
         ok: true,
         valid: true,
         effect: r.effect,
-        size: r.size,
+        ...(width === height ? { size: width } : {}),
+        width,
+        height,
         frames: r.frames,
         fps: r.fps,
         seed: r.seed,
@@ -440,10 +444,13 @@ server.tool(
           allowOverwrite: overwrite === true,
         },
       );
+      const { width, height } = getRecipeDimensions(validated.recipe);
       return okJson({
         ok: true,
         effect: validated.recipe.effect,
-        size: validated.recipe.size,
+        ...(width === height ? { size: width } : {}),
+        width,
+        height,
         frames: validated.recipe.frames,
         fps: validated.recipe.fps,
         seed: validated.recipe.seed,

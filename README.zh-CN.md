@@ -133,6 +133,8 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`examples/orb.json`](examples/orb.json) | `graph` | 循环 | P1 青绿色脉动能量球（体现分支复用） |
 | [`examples/comet.json`](examples/comet.json) | `graph` | 一次性 | P1 暖金色斜向拖尾彗星 |
 | [`examples/loop_pulse.json`](examples/loop_pulse.json) | `graph` | 循环 | P4.1 周期关键帧（`loop: true`）跨零脉动核心与光环 |
+| [`examples/portrait_drift.json`](examples/portrait_drift.json) | `graph` | 循环 | P4.2 竖幅 `64×128` 满幅 `displace`（`boundary: "clamp"`）与正圆月环 |
+| [`examples/landscape_horizon.json`](examples/landscape_horizon.json) | `graph` | 循环 | P4.2 横幅 `128×64` 满幅 `displace`（`boundary: "wrap"`）与正圆日环 |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | 循环 | P3 原创 24×24 透明道具 PNG（`examples/assets/crystal_sword.png`），叠加背后蓝光与前景粒子 |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | 变体清单 | — | 苍蓝与翠绿火焰变体定义 |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | 批量清单 | — | 批量渲染两份火焰变体与水晶剑光晕示例 |
@@ -142,6 +144,12 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 `circle`、`ring`、`noise`、`fractalNoise`、`particles`、`stroke`、`png`、`outline`、`glow`、`blend`、`colorize`、`mask`、`transform`、`displace`、`dissolve`。
 
 执行 `node src/cli.ts describe <type>` 可查询权威的实时端口、默认值、参数范围、单位及可动画标志。
+
+## 画布尺寸与边界采样
+
+- `graph` 配方支持方形 `"size"`，或成对的 `"width"` 与 `"height"`（范围均为 `16..256` 的整数；禁止混填 `"size"` 与 `"width"`/`"height"`，也禁止仅填其一）。总像素预算保持 `width × height × frames ≤ 1,048,576`（例如 `128×256` 与 `256×128` 最多支持 `32` 帧）。
+- 归一化 `x`/`y` 坐标分别按宽、高换算；`circle` 与 `ring` 半径（以及描边宽度/曲率与粒子发射半径）按短边 `min(width, height)` 换算，保证矩形画布上依然保持正圆。`png` 保持素材原始比例。
+- `transform` 与 `displace` 提供显式 `"boundary"` 枚举参数（默认 `"transparent"`，可选 `"clamp"` 或 `"wrap"`），采样保持最近邻像素硬边。需注意：`"wrap"` 仅在位移或扭曲越界时做周期取样以避免意外透明缺口，**不代表任意画面天然可空间无缝平铺**，且空间平铺与时间循环（`"loop": true`）是两个独立概念。
 
 ## 循环与关键帧时序
 
