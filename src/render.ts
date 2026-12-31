@@ -1,6 +1,6 @@
 import { sampleNumberParam } from "./animation.ts";
 import { evaluateGraph } from "./graph.ts";
-import { applyPaletteMapping, getNodeSpec } from "./nodes/index.ts";
+import { PALETTE_NATIVE_NODE_TYPES, applyPaletteMapping, getNodeSpec } from "./nodes/index.ts";
 import type { DecodedAsset, PaletteRgb, StaticParamValue } from "./nodes/index.ts";
 import {
   getCompiledGraph,
@@ -370,7 +370,7 @@ function renderGraphNode(
     frameCount,
     ...(assets ? { assets } : {}),
   });
-  if (node.type !== "colorize" && nodePalette !== undefined) {
+  if (!PALETTE_NATIVE_NODE_TYPES.has(node.type) && nodePalette !== undefined) {
     return applyPaletteMapping(rawOut, width, height, nodePalette, {
       mode: "stepped",
       gamma: 1,

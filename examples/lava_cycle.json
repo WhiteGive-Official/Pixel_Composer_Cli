@@ -1,0 +1,66 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 12,
+  "fps": 10,
+  "seed": 520,
+  "palette": [
+    "#1E080A",
+    "#360D12",
+    "#541416",
+    "#781E17",
+    "#A12E15",
+    "#CC4612",
+    "#E86814",
+    "#FA8F1B",
+    "#FFB833",
+    "#FFDB5C",
+    "#FFF2A6",
+    "#FFFFE3"
+  ],
+  "nodes": [
+    {
+      "id": "lava_field",
+      "type": "fractalNoise",
+      "inputs": {},
+      "params": {
+        "scale": 14,
+        "octaves": 3,
+        "persistence": 0.55,
+        "offsetX": 0,
+        "offsetY": 0,
+        "contrast": 1.35,
+        "brightness": 1,
+        "threshold": 0
+      }
+    },
+    {
+      "id": "lava_color",
+      "type": "colorize",
+      "inputs": {
+        "image": "lava_field"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1.05,
+        "alphaThreshold": 0
+      }
+    },
+    {
+      "id": "lava_flow",
+      "type": "paletteCycle",
+      "inputs": {
+        "image": "lava_color"
+      },
+      "params": {
+        "direction": "forward",
+        "cycles": 1,
+        "offset": 0,
+        "rangeStart": 0,
+        "rangeEnd": -1,
+        "exactMatch": true
+      }
+    }
+  ],
+  "output": "lava_flow"
+}

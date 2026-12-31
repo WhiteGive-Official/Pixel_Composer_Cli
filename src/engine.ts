@@ -14,6 +14,12 @@ import { analyzeFrames, autoTuneRecipe, renderPreview } from "./inspect.ts";
 import type { AnalysisReport, PreviewResult, TuneOptions, TuneResult } from "./inspect.ts";
 import type { DecodedAsset } from "./nodes/index.ts";
 import { describeNode, getNodeSpec, listNodeTypes } from "./nodes/index.ts";
+import {
+  extractPaletteFromPngFile,
+  getBuiltinPalette,
+  importPaletteFile,
+  searchBuiltinPalettes,
+} from "./palettes.ts";
 import { getPresetMeta, loadRawPreset, searchPresets } from "./presets.ts";
 import { RecipeValidationError, getCompiledGraph, getRecipeDimensions, parseRecipe } from "./recipe.ts";
 import type { GraphRecipe, Recipe } from "./recipe.ts";
@@ -49,6 +55,7 @@ export function assertFileDoesNotClobberInputs(
 export interface RecipeOverrides {
   readonly seed?: number;
   readonly palette?: readonly string[];
+  readonly nodePalettes?: Readonly<Record<string, readonly string[]>>;
   readonly fps?: number;
   readonly frames?: number;
   readonly size?: number;
@@ -101,6 +108,7 @@ export const BATCH_LIMITS = {
 const ALLOWED_OVERRIDE_KEYS = new Set([
   "seed",
   "palette",
+  "nodePalettes",
   "fps",
   "frames",
   "size",
@@ -552,12 +560,10 @@ export function applyRecipeOverrides(
     cloned.height = overrides.height;
   }
 
-  if (overrides.nodeParams !== undefined) {
+  if (overrides.nodeParams !== undefined || overrides.nodePalettes !== undefined) {
     if (cloned.effect !== "graph" || !Array.isArray(cloned.nodes)) {
-      throw new Error("nodeParams override is only supported on graph recipes");
-    }
-    if (!isPlainObject(overrides.nodeParams)) {
-      throw new Error("overrides.nodeParams must be an object mapping nodeId -> params");
+      const field = overrides.nodePalettes !== undefined ? "nodePalettes" : "nodeParams";
+      throw new Error(`${field} override is only supported on graph recipes`);
     }
     const nodeMap = new Map<string, Record<string, unknown>>();
     for (const node of cloned.nodes as Array<Record<string, unknown>>) {
@@ -565,16 +571,38 @@ export function applyRecipeOverrides(
         nodeMap.set(node.id, node);
       }
     }
-    for (const [nodeId, paramPatch] of Object.entries(overrides.nodeParams)) {
-      const target = nodeMap.get(nodeId);
-      if (!target) {
-        throw new Error(`Override targets unknown node id "${nodeId}"`);
+
+    if (overrides.nodeParams !== undefined) {
+      if (!isPlainObject(overrides.nodeParams)) {
+        throw new Error("overrides.nodeParams must be an object mapping nodeId -> params");
       }
-      if (!isPlainObject(paramPatch)) {
-        throw new Error(`overrides.nodeParams.${nodeId} must be an object`);
+      for (const [nodeId, paramPatch] of Object.entries(overrides.nodeParams)) {
+        const target = nodeMap.get(nodeId);
+        if (!target) {
+          throw new Error(`Override targets unknown node id "${nodeId}"`);
+        }
+        if (!isPlainObject(paramPatch)) {
+          throw new Error(`overrides.nodeParams.${nodeId} must be an object`);
+        }
+        const existing = isPlainObject(target.params) ? target.params : {};
+        target.params = { ...existing, ...structuredClone(paramPatch) };
       }
-      const existing = isPlainObject(target.params) ? target.params : {};
-      target.params = { ...existing, ...structuredClone(paramPatch) };
+    }
+
+    if (overrides.nodePalettes !== undefined) {
+      if (!isPlainObject(overrides.nodePalettes)) {
+        throw new Error("overrides.nodePalettes must be an object mapping nodeId -> palette array");
+      }
+      for (const [nodeId, rawPalette] of Object.entries(overrides.nodePalettes)) {
+        const target = nodeMap.get(nodeId);
+        if (!target) {
+          throw new Error(`Override nodePalettes targets unknown node id "${nodeId}"`);
+        }
+        if (!Array.isArray(rawPalette)) {
+          throw new Error(`overrides.nodePalettes.${nodeId} must be an array of #RRGGBB color strings`);
+        }
+        target.palette = [...rawPalette];
+      }
     }
   }
 
@@ -919,4 +947,43 @@ export function tuneRecipe(
   return autoTuneRecipe(rawRecipe, assets, options);
 }
 
-export { getPresetMeta };
+export function savePaletteJsonFile(
+  payload: Readonly<{
+    readonly source?: string;
+    readonly format?: string;
+    readonly name?: string;
+    readonly colorCount: number;
+    readonly colors: readonly string[];
+    readonly sourceColorCount?: number;
+    readonly truncated?: boolean;
+    readonly ignoredTransparentPixels?: number;
+  }>,
+  destPath: string,
+  baseDir: string,
+  options?: {
+    readonly outRoot?: string;
+    readonly overwrite?: boolean;
+    readonly protectedFiles?: readonly string[];
+  },
+): string {
+  const resolvedDest = resolveSafeWritePath(destPath, baseDir, options?.outRoot);
+  if (options?.protectedFiles && options.protectedFiles.length > 0) {
+    assertFileDoesNotClobberInputs(resolvedDest, options.protectedFiles, destPath);
+  }
+  if (fs.existsSync(resolvedDest) && !options?.overwrite) {
+    throw new Error(
+      `Refusing to overwrite existing file "${destPath}" without overwrite=true`,
+    );
+  }
+  fs.mkdirSync(path.dirname(resolvedDest), { recursive: true });
+  fs.writeFileSync(resolvedDest, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  return resolvedDest;
+}
+
+export {
+  extractPaletteFromPngFile,
+  getBuiltinPalette,
+  getPresetMeta,
+  importPaletteFile,
+  searchBuiltinPalettes,
+};

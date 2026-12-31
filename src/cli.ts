@@ -5,13 +5,18 @@ import {
   assertFileDoesNotClobberInputs,
   copyPresetToFile,
   describeNodeType,
+  extractPaletteFromPngFile,
   generateVariantsToDir,
+  getBuiltinPalette,
+  importPaletteFile,
   listCatalog,
   loadRawRecipeFile,
   previewRecipe,
   renderValidatedToDir,
   rewritePngNodePaths,
   runBatchManifest,
+  savePaletteJsonFile,
+  searchBuiltinPalettes,
   tuneRecipe,
   validateRecipeValue,
 } from "./engine.ts";
@@ -31,6 +36,10 @@ class CliUsageError extends Error {
 const VALID_COMMANDS = [
   "list",
   "presets",
+  "palettes",
+  "palette-get",
+  "palette-import",
+  "palette-extract",
   "describe",
   "validate",
   "render",
@@ -231,6 +240,142 @@ function handlePresets(argv: readonly string[]): void {
       summary: p.summary,
       tags: [...p.tags],
     })),
+  });
+}
+
+function parseOptionalIntFlag(val: string | undefined, name: string): number | undefined {
+  if (val === undefined) return undefined;
+  const num = Number(val);
+  if (!Number.isFinite(num) || !Number.isInteger(num)) {
+    throw new CliUsageError(`Invalid --${name} value "${val}" (expected an integer)`);
+  }
+  return num;
+}
+
+function handlePalettes(argv: readonly string[]): void {
+  const { positionals, values } = parseFlags(
+    argv,
+    new Set(["query", "min-colors", "max-colors"]),
+    new Set(),
+  );
+  if (positionals.length > 0) {
+    throw new CliUsageError(`Unexpected arguments for "palettes": ${positionals.join(" ")}`);
+  }
+  const query = values.get("query");
+  const minColors = parseOptionalIntFlag(values.get("min-colors"), "min-colors");
+  const maxColors = parseOptionalIntFlag(values.get("max-colors"), "max-colors");
+  const palettes = searchBuiltinPalettes({
+    ...(query !== undefined ? { query } : {}),
+    ...(minColors !== undefined ? { minColors } : {}),
+    ...(maxColors !== undefined ? { maxColors } : {}),
+  });
+  writeJson({
+    ok: true,
+    count: palettes.length,
+    palettes: palettes.map((p) => ({
+      id: p.id,
+      name: p.name,
+      colorCount: p.colors.length,
+      summary: p.summary,
+      tags: [...p.tags],
+      colors: [...p.colors],
+    })),
+  });
+}
+
+function handlePaletteGet(argv: readonly string[]): void {
+  if (argv.length !== 1 || !argv[0] || argv[0].startsWith("-")) {
+    throw new CliUsageError("Usage: node src/cli.ts palette-get <id>");
+  }
+  const p = getBuiltinPalette(argv[0]);
+  writeJson({
+    ok: true,
+    palette: {
+      id: p.id,
+      name: p.name,
+      colorCount: p.colors.length,
+      summary: p.summary,
+      tags: [...p.tags],
+      colors: [...p.colors],
+    },
+  });
+}
+
+function realpathFallback(filePath: string): string {
+  const abs = path.resolve(filePath);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+function handlePaletteImport(argv: readonly string[]): void {
+  const { positionals, values, bools } = parseFlags(
+    argv,
+    new Set(["format", "max-colors", "out"]),
+    new Set(["overwrite"]),
+  );
+  const filePath = positionals[0];
+  if (!filePath || positionals.length !== 1) {
+    throw new CliUsageError(
+      "Usage: node src/cli.ts palette-import <file.hex|file.gpl> [--format hex|gpl] [--max-colors 2..256] [--out <palette.json>] [--overwrite]",
+    );
+  }
+  const rawFmt = values.get("format");
+  if (rawFmt !== undefined && rawFmt !== "hex" && rawFmt !== "gpl") {
+    throw new CliUsageError(`Invalid --format "${rawFmt}" (expected hex or gpl)`);
+  }
+  const maxColors = parseOptionalIntFlag(values.get("max-colors"), "max-colors");
+  const result = importPaletteFile(filePath, process.cwd(), {
+    ...(rawFmt !== undefined ? { format: rawFmt } : {}),
+    ...(maxColors !== undefined ? { maxColors } : {}),
+  });
+  const outPath = values.get("out");
+  let savedFile: string | undefined;
+  if (outPath) {
+    savePaletteJsonFile(result, outPath, process.cwd(), {
+      overwrite: bools.has("overwrite"),
+      protectedFiles: [path.resolve(filePath), realpathFallback(filePath)],
+    });
+    savedFile = outPath.replace(/\\/g, "/");
+  }
+  writeJson({
+    ok: true,
+    ...result,
+    ...(savedFile ? { file: savedFile } : {}),
+  });
+}
+
+function handlePaletteExtract(argv: readonly string[]): void {
+  const { positionals, values, bools } = parseFlags(
+    argv,
+    new Set(["max-colors", "out"]),
+    new Set(["overwrite"]),
+  );
+  const filePath = positionals[0];
+  if (!filePath || positionals.length !== 1) {
+    throw new CliUsageError(
+      "Usage: node src/cli.ts palette-extract <file.png> [--max-colors 2..256] [--out <palette.json>] [--overwrite]",
+    );
+  }
+  const maxColors = parseOptionalIntFlag(values.get("max-colors"), "max-colors");
+  const result = extractPaletteFromPngFile(filePath, process.cwd(), {
+    ...(maxColors !== undefined ? { maxColors } : {}),
+  });
+  const outPath = values.get("out");
+  let savedFile: string | undefined;
+  if (outPath) {
+    savePaletteJsonFile(result, outPath, process.cwd(), {
+      overwrite: bools.has("overwrite"),
+      protectedFiles: [path.resolve(filePath), realpathFallback(filePath)],
+    });
+    savedFile = outPath.replace(/\\/g, "/");
+  }
+  writeJson({
+    ok: true,
+    ...result,
+    ...(savedFile ? { file: savedFile } : {}),
   });
 }
 
@@ -562,6 +707,18 @@ function main(): void {
       return;
     case "presets":
       handlePresets(argv.slice(1));
+      return;
+    case "palettes":
+      handlePalettes(argv.slice(1));
+      return;
+    case "palette-get":
+      handlePaletteGet(argv.slice(1));
+      return;
+    case "palette-import":
+      handlePaletteImport(argv.slice(1));
+      return;
+    case "palette-extract":
+      handlePaletteExtract(argv.slice(1));
       return;
     case "describe":
       handleDescribe(argv.slice(1));

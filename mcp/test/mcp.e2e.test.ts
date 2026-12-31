@@ -37,6 +37,19 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
     path.join(REPO_ROOT, "examples", "palette_prism.json"),
     path.join(workDir, "palette_prism.json"),
   );
+  fs.copyFileSync(
+    path.join(REPO_ROOT, "examples", "lava_cycle.json"),
+    path.join(workDir, "lava_cycle.json"),
+  );
+  fs.copyFileSync(
+    path.join(REPO_ROOT, "examples", "sword_palette_map.json"),
+    path.join(workDir, "sword_palette_map.json"),
+  );
+  fs.writeFileSync(
+    path.join(workDir, "custom.hex"),
+    "\uFEFF; custom hex\n#112233\n#445566\n#445566\n#FFEEDD\n",
+    "utf8",
+  );
 
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -57,6 +70,10 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
       "pixelfx_copy_preset",
       "pixelfx_describe_node",
       "pixelfx_list",
+      "pixelfx_palette_extract",
+      "pixelfx_palette_get",
+      "pixelfx_palette_import",
+      "pixelfx_palettes",
       "pixelfx_preview",
       "pixelfx_render",
       "pixelfx_tune",
@@ -277,6 +294,115 @@ test("MCP stdio server works from non-repo cwd, enforces roots, recovers after e
       ),
       true,
       "MCP batch and CLI palette_prism spritesheet.png must match byte-for-byte",
+    );
+
+    // 3e. P5.2 palette library, import, extract, paletteMap & paletteCycle MCP/CLI parity
+    const palListRes = await client.callTool({
+      name: "pixelfx_palettes",
+      arguments: { query: "熔岩" },
+    });
+    assert.equal(Boolean(palListRes.isError), false);
+    const palList = JSON.parse(
+      (palListRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { palettes: Array<{ id: string }> };
+    assert.ok(palList.palettes.some((p) => p.id === "molten_lava"));
+
+    const palGetRes = await client.callTool({
+      name: "pixelfx_palette_get",
+      arguments: { id: "ocean_caustics" },
+    });
+    assert.equal(Boolean(palGetRes.isError), false);
+    const palGet = JSON.parse(
+      (palGetRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { palette: { id: string; colorCount: number } };
+    assert.equal(palGet.palette.colorCount, 12);
+
+    const palImpRes = await client.callTool({
+      name: "pixelfx_palette_import",
+      arguments: { filePath: "custom.hex", outPath: "imported_custom.json" },
+    });
+    assert.equal(Boolean(palImpRes.isError), false, JSON.stringify(palImpRes.content));
+    const palImp = JSON.parse(
+      (palImpRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { colors: string[] };
+    assert.deepEqual(palImp.colors, ["#112233", "#445566", "#445566", "#FFEEDD"]);
+    assert.equal(fs.existsSync(path.join(outDir, "imported_custom.json")), true);
+
+    const palImpEscape = await client.callTool({
+      name: "pixelfx_palette_import",
+      arguments: { filePath: "../outside.hex" },
+    });
+    assert.equal(palImpEscape.isError, true);
+
+    const palExtRes = await client.callTool({
+      name: "pixelfx_palette_extract",
+      arguments: { filePath: "assets/crystal_sword.png", maxColors: 8 },
+    });
+    assert.equal(Boolean(palExtRes.isError), false, JSON.stringify(palExtRes.content));
+    const palExt = JSON.parse(
+      (palExtRes.content as Array<{ type: string; text: string }>)[0]!.text,
+    ) as { colorCount: number; colors: string[] };
+    assert.ok(palExt.colorCount >= 2 && palExt.colorCount <= 8);
+
+    const lavaMcpRes = await client.callTool({
+      name: "pixelfx_render",
+      arguments: { recipePath: "lava_cycle.json", outDir: "lava_mcp" },
+    });
+    assert.equal(Boolean(lavaMcpRes.isError), false, JSON.stringify(lavaMcpRes.content));
+    const lavaCliDir = path.join(outDir, "lava_cli");
+    const lavaCliRes = spawnSync(
+      process.execPath,
+      [CLI_PATH, "render", path.join(workDir, "lava_cycle.json"), "--out", lavaCliDir],
+      { encoding: "utf8" },
+    );
+    assert.equal(lavaCliRes.status, 0, lavaCliRes.stderr);
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "lava_mcp/spritesheet.png")).equals(
+        fs.readFileSync(path.join(lavaCliDir, "spritesheet.png")),
+      ),
+      true,
+      "MCP and CLI lava_cycle spritesheet.png must match byte-for-byte",
+    );
+
+    const swordMapPrevRes = await client.callTool({
+      name: "pixelfx_preview",
+      arguments: {
+        recipePath: "sword_palette_map.json",
+        frames: [0],
+        scale: 1,
+        layout: "single",
+        background: "transparent",
+      },
+    });
+    assert.equal(Boolean(swordMapPrevRes.isError), false, JSON.stringify(swordMapPrevRes.content));
+    const swordMapImg = (
+      swordMapPrevRes.content as Array<{ type: string; data?: string }>
+    ).find((c) => c.type === "image");
+    assert.ok(swordMapImg?.data);
+    const cliSwordMapPng = path.join(outDir, "cli_sword_map.png");
+    const cliSwordMapRes = spawnSync(
+      process.execPath,
+      [
+        CLI_PATH,
+        "preview",
+        path.join(workDir, "sword_palette_map.json"),
+        "--out",
+        cliSwordMapPng,
+        "--frames",
+        "0",
+        "--scale",
+        "1",
+        "--layout",
+        "single",
+        "--bg",
+        "transparent",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(cliSwordMapRes.status, 0, cliSwordMapRes.stderr);
+    assert.equal(
+      Buffer.from(swordMapImg.data, "base64").equals(fs.readFileSync(cliSwordMapPng)),
+      true,
     );
 
     // 4. Copy preset & render inside outRoot

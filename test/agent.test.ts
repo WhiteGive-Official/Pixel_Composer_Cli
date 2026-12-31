@@ -28,6 +28,8 @@ const ALL_NODE_TYPES = [
   "mask",
   "noise",
   "outline",
+  "paletteCycle",
+  "paletteMap",
   "particles",
   "png",
   "posterize",
@@ -38,7 +40,7 @@ const ALL_NODE_TYPES = [
   "transform",
 ];
 
-test("list returns effects, all 21 registered nodes, and 14 presets as single JSON", () => {
+test("list returns effects, all 23 registered nodes, and 14 presets as single JSON", () => {
   const res = runCli(["list"]);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stderr, "");

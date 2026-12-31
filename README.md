@@ -113,7 +113,7 @@ Both `--work-root` and `--out-root` are locked at startup and cannot be overridd
 
 ### Exposed MCP Tools
 
-`pixelfx_list`, `pixelfx_describe_node`, `pixelfx_copy_preset`, `pixelfx_validate`, `pixelfx_preview` (returns `image/png` content block + frame map), `pixelfx_analyze`, `pixelfx_tune`, `pixelfx_variants`, `pixelfx_render`, `pixelfx_batch`.
+`pixelfx_list`, `pixelfx_describe_node`, `pixelfx_copy_preset`, `pixelfx_palettes`, `pixelfx_palette_get`, `pixelfx_palette_import`, `pixelfx_palette_extract`, `pixelfx_validate`, `pixelfx_preview` (returns `image/png` content block + frame map), `pixelfx_analyze`, `pixelfx_tune`, `pixelfx_variants`, `pixelfx_render`, `pixelfx_batch`.
 
 ## Agent Skill Installation
 
@@ -148,6 +148,9 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 | [`examples/landscape_horizon.json`](examples/landscape_horizon.json) | `graph` | Loop | P4.2 landscape `128×64` full-frame `displace` (`boundary: "wrap"`) with round sun & halo |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | Loop | P3 original 24×24 PNG prop (`examples/assets/crystal_sword.png`) with rear blue aura & foreground particles |
 | [`examples/palette_prism.json`](examples/palette_prism.json) | `graph` | Loop | P5.1 multicolor prism orb (12-color global palette + independent 8/6/5-color node palettes) |
+| [`examples/sword_palette_map.json`](examples/sword_palette_map.json) | `graph` | Static | P5.2 colorful PNG sprite (`examples/assets/crystal_sword.png`) nearest-RGB matched to `twilight_cga` via `paletteMap` |
+| [`examples/lava_cycle.json`](examples/lava_cycle.json) | `graph` | Loop | P5.2 static magma terrain with cyclic `molten_lava` band animation via `paletteCycle` |
+| [`examples/lava_variants.json`](examples/lava_variants.json) | spec | — | P5.2 `ocean_caustics`, `cyber_neon`, and reverse `rainbow_prism` (`overrides.nodePalettes`) variants for `lava_cycle` |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | spec | — | Azure & emerald fire variant definitions |
 | [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | spec | — | Clear sky vs sunset palette-only swap for `cloudscape` |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | manifest | — | Batch manifest rendering two fire variants + sword glow |
@@ -162,10 +165,16 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
   - **Other image nodes** (including `png`, `ring`, `sparkle`, `levels`, etc.): only when `palette` is explicitly set, apply one default `stepped` luminance mapping (`gamma = 1`, `alphaThreshold = 0`) to that node's output while preserving alpha, without mutating upstream inputs or shared sibling branches. Omitting `palette` keeps original output colors unchanged.
 - Legacy `shockwave` maps its 4 intensity tiers via `round(i * (N - 1) / 3)` to dynamic palettes, preserving the original 4-tier silhouette.
 - `metadata.json`, CLI `validate`/`render`, and MCP `pixelfx_validate`/`pixelfx_render` include `nodePalettes` whenever any node sets a local `palette`. `posterize` keeps its independent per-channel quantization semantics.
+- **Built-in palette library (10 original palettes)**: `gameboy_moss` (4), `amber_crt` (4), `twilight_cga` (8), `frost_fire` (8), `ocean_caustics` (12), `molten_lava` (12), `cyber_neon` (12), `forest_canopy` (8), `sunset_dune` (8), `rainbow_prism` (16). Discover and reuse via CLI (`palettes`, `palette-get`) or MCP (`pixelfx_palettes`, `pixelfx_palette_get`).
+- **Import & PNG extraction**: CLI (`palette-import`, `palette-extract`) and MCP (`pixelfx_palette_import`, `pixelfx_palette_extract`) import local `.hex` (UTF-8 BOM stripped, `;` / `//` comments, order & duplicates preserved, line-numbered errors) and `.gpl` (`GIMP Palette` header, `#` comments, `Name:`/`Columns:` metadata, `0..255` RGB checked with line numbers), or extract 2–256 colors from local transparent PNGs (ignoring `alpha = 0`, preserving exact colors when under budget, deterministic bounded median-cut picking actual representative source colors when over budget, failing cleanly on `< 2` visible colors). Reuses existing size limits, `workRoot`/symlink checks, and output overwrite protections — no network reads, no file I/O during rendering.
+- **`paletteMap` vs `colorize` vs `paletteCycle`**:
+  - `paletteMap`: matches each pixel's **actual RGB** to the nearest palette entry (`rgb` squared Euclidean default or `redmean`; equidistant ties pick the smallest index), preserving alpha (no default luminance re-mapping).
+  - `paletteCycle`: rotates matched palette indices across frames (`forward`/`reverse`, integer `cycles`, `offset` with Euclidean modulo for negative values, optional `rangeStart`/`rangeEnd`, `exactMatch: true` keeps unmatched RGB untouched; duplicate colors select the first/smallest index; non-divisible `frameCount` wraps cleanly with no extra duplicate end frame). Pair with `paletteMap` upstream for arbitrary colorful inputs.
+- **Per-node variant/batch overrides**: `variants`, `batch`, and MCP `pixelfx_render` `overrides` accept `nodePalettes: { "<nodeId>": ["#RRGGBB", ...] }` (strictly validating node IDs and 2–256 color palettes without mutating source recipes).
 
-## Built-in Node Library (21 Nodes)
+## Built-in Node Library (23 Nodes)
 
-`circle`, `ring`, `noise`, `fractalNoise`, `particles`, `stroke`, `png`, `outline`, `glow`, `blend`, `colorize`, `mask`, `transform`, `displace`, `dissolve`, `posterize`, `levels`, `gradient`, `cellular`, `ripples`, `sparkle`.
+`circle`, `ring`, `noise`, `fractalNoise`, `particles`, `stroke`, `png`, `outline`, `glow`, `blend`, `colorize`, `mask`, `transform`, `displace`, `dissolve`, `posterize`, `levels`, `gradient`, `cellular`, `ripples`, `sparkle`, `paletteMap`, `paletteCycle`.
 
 Run `node src/cli.ts describe <type>` for authoritative live ports, defaults, ranges, units, and animatability.
 

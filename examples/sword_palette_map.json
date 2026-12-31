@@ -1,0 +1,42 @@
+{
+  "effect": "graph",
+  "size": 48,
+  "frames": 1,
+  "fps": 12,
+  "seed": 521,
+  "palette": [
+    "#120B2B",
+    "#291E5C",
+    "#4F2D8C",
+    "#9B3A9E",
+    "#DF559C",
+    "#36B5D9",
+    "#8CEBFF",
+    "#FFF2D6"
+  ],
+  "nodes": [
+    {
+      "id": "sword_src",
+      "type": "png",
+      "inputs": {},
+      "params": {
+        "path": "assets/crystal_sword.png",
+        "fit": "contain",
+        "offsetX": 0,
+        "offsetY": 0,
+        "opacity": 1
+      }
+    },
+    {
+      "id": "sword_mapped",
+      "type": "paletteMap",
+      "inputs": {
+        "image": "sword_src"
+      },
+      "params": {
+        "metric": "rgb"
+      }
+    }
+  ],
+  "output": "sword_mapped"
+}

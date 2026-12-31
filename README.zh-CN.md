@@ -113,7 +113,7 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 
 ### 已暴露的 MCP 工具
 
-`pixelfx_list`、`pixelfx_describe_node`、`pixelfx_copy_preset`、`pixelfx_validate`、`pixelfx_preview`（直接返回 `image/png` 图像内容块与帧坐标映射）、`pixelfx_analyze`、`pixelfx_tune`、`pixelfx_variants`、`pixelfx_render`、`pixelfx_batch`。
+`pixelfx_list`、`pixelfx_describe_node`、`pixelfx_copy_preset`、`pixelfx_palettes`、`pixelfx_palette_get`、`pixelfx_palette_import`、`pixelfx_palette_extract`、`pixelfx_validate`、`pixelfx_preview`（直接返回 `image/png` 图像内容块与帧坐标映射）、`pixelfx_analyze`、`pixelfx_tune`、`pixelfx_variants`、`pixelfx_render`、`pixelfx_batch`。
 
 ## Agent Skill 安装
 
@@ -148,6 +148,9 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`examples/landscape_horizon.json`](examples/landscape_horizon.json) | `graph` | 循环 | P4.2 横幅 `128×64` 满幅 `displace`（`boundary: "wrap"`）与正圆日环 |
 | [`examples/sword_glow.json`](examples/sword_glow.json) | `graph` | 循环 | P3 原创 24×24 透明道具 PNG（`examples/assets/crystal_sword.png`），叠加背后蓝光与前景粒子 |
 | [`examples/palette_prism.json`](examples/palette_prism.json) | `graph` | 循环 | P5.1 多色棱镜光球示例（全局 12 色 + 节点独立 8/6/5 色色板） |
+| [`examples/sword_palette_map.json`](examples/sword_palette_map.json) | `graph` | 静态 | P5.2 彩色 PNG 素材（`examples/assets/crystal_sword.png`）经 `paletteMap` 最近 RGB 匹配至 `twilight_cga` |
+| [`examples/lava_cycle.json`](examples/lava_cycle.json) | `graph` | 循环 | P5.2 静止熔岩地形经 `paletteCycle` 实现 `molten_lava` 色带无缝循环流动 |
+| [`examples/lava_variants.json`](examples/lava_variants.json) | 变体清单 | — | P5.2 基于 `lava_cycle` 的 `ocean_caustics`、`cyber_neon` 与反向 `rainbow_prism`（`overrides.nodePalettes`）多套配色变体 |
 | [`examples/fire_variants.json`](examples/fire_variants.json) | 变体清单 | — | 苍蓝与翠绿火焰变体定义 |
 | [`examples/cloudscape_variants.json`](examples/cloudscape_variants.json) | 变体清单 | — | `cloudscape` 晴空与晚霞纯换色变体（形状与节奏完全一致） |
 | [`examples/batch_manifest.json`](examples/batch_manifest.json) | 批量清单 | — | 批量渲染两份火焰变体与水晶剑光晕示例 |
@@ -162,10 +165,16 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
   - **其他图像节点**（包括 `png`、`ring`、`sparkle`、`levels` 等）：仅在显式配置节点 `palette` 时，对自身输出执行一次默认硬分层（`stepped`，`gamma = 1`，`alphaThreshold = 0`）亮度映射并保留透明度，不污染输入或共享分支；未指定时保持原输出颜色不变。
 - 旧版 `shockwave` 的四档强度按 `round(i * (N - 1) / 3)` 映射至动态色板，完整保留原四档造型。
 - `metadata.json`、CLI `validate`/`render` 与 MCP `pixelfx_validate`/`pixelfx_render` 在存在节点独立色板时同步输出 `nodePalettes`。`posterize` 保持独立的通道色阶量化语义。
+- **内置调色板库（共 10 套原创）**：`gameboy_moss`（4）、`amber_crt`（4）、`twilight_cga`（8）、`frost_fire`（8）、`ocean_caustics`（12）、`molten_lava`（12）、`cyber_neon`（12）、`forest_canopy`（8）、`sunset_dune`（8）、`rainbow_prism`（16）。支持通过 CLI（`palettes`、`palette-get`）与 MCP（`pixelfx_palettes`、`pixelfx_palette_get`）按中英文标签与色数发现和读取。
+- **导入与 PNG 提取**：CLI（`palette-import`、`palette-extract`）与 MCP（`pixelfx_palette_import`、`pixelfx_palette_extract`）支持导入本地 `.hex`（自动剥离 UTF-8 BOM、支持 `;`/`//` 注释、保留顺序与重复色、报告精确行号）与 `.gpl`（校验 `GIMP Palette` 文件头、`#` 注释、`Name:`/`Columns:`、`0..255` 通道与行号），以及从本地透明 PNG 提取 2～256 色（忽略 `alpha = 0`、未超额原色全量保留、超额使用确定性有界中位切分选取真实代表色、不足 2 色给出明确诊断）。复用既有大小限制、`workRoot`/符号链接边界与输出防覆盖保护，禁止网络读取，渲染阶段不执行文件 I/O。
+- **`paletteMap` 与 `paletteCycle`**：
+  - `paletteMap`：按输入像素**实际 RGB** 与目标色板的颜色距离做最近色匹配（默认欧氏平方 `rgb`，可选 `redmean`；等距优先取最小索引），保留透明度且不执行默认亮度映射。
+  - `paletteCycle`：按色板索引随帧周期偏移（支持 `forward`/`reverse`、整数 `cycles`、负偏移欧氏取模 `offset`、可选局部色段 `rangeStart`/`rangeEnd`、`exactMatch: true` 保留未命中原色；重复色固定取首次出现/最小索引；非整除帧数自然回绕且不额外生成重复末帧）。任意彩色图可前置 `paletteMap` 后再循环。
+- **节点色板批量覆盖**：`variants`、`batch` 与 MCP `pixelfx_render` 的 `overrides` 支持 `nodePalettes: { "<nodeId>": ["#RRGGBB", ...] }`，严格校验节点 ID 与 2～256 色合法性，不污染源配方。
 
-## 内置节点库（共 21 种）
+## 内置节点库（共 23 种）
 
-`circle`、`ring`、`noise`、`fractalNoise`、`particles`、`stroke`、`png`、`outline`、`glow`、`blend`、`colorize`、`mask`、`transform`、`displace`、`dissolve`、`posterize`、`levels`、`gradient`、`cellular`、`ripples`、`sparkle`。
+`circle`、`ring`、`noise`、`fractalNoise`、`particles`、`stroke`、`png`、`outline`、`glow`、`blend`、`colorize`、`mask`、`transform`、`displace`、`dissolve`、`posterize`、`levels`、`gradient`、`cellular`、`ripples`、`sparkle`、`paletteMap`、`paletteCycle`。
 
 执行 `node src/cli.ts describe <type>` 可查询权威的实时端口、默认值、参数范围、单位及可动画标志。
 

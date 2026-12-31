@@ -12,6 +12,7 @@ export { applyPaletteMapping };
 import { gradientNode } from "./gradient.ts";
 import { pngNode } from "./image.ts";
 import { levelsNode } from "./levels.ts";
+import { paletteCycleNode, paletteMapNode } from "./palette.ts";
 import { particlesNode } from "./particles.ts";
 import { posterizeNode } from "./posterize.ts";
 import { dissolveNode, fractalNoiseNode, strokeNode } from "./procedural.ts";
@@ -54,6 +55,14 @@ const ALL_NODES: readonly NodeSpec[] = Object.freeze([
   cellularNode,
   ripplesNode,
   sparkleNode,
+  paletteMapNode,
+  paletteCycleNode,
+]);
+
+export const PALETTE_NATIVE_NODE_TYPES: ReadonlySet<string> = new Set([
+  "colorize",
+  "paletteMap",
+  "paletteCycle",
 ]);
 
 export const NODE_REGISTRY: ReadonlyMap<string, NodeSpec> = new Map(
@@ -69,10 +78,20 @@ export function getNodeSpec(type: string): NodeSpec | undefined {
 }
 
 export function describeNode(spec: NodeSpec) {
-  const paletteBehavior =
-    spec.type === "colorize"
-      ? "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette using this node's mode, gamma, and alphaThreshold."
-      : "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) applies one default stepped luminance mapping (gamma=1) to this node's output while preserving alpha; omitted keeps original output unchanged.";
+  let paletteBehavior: string;
+  if (spec.type === "colorize") {
+    paletteBehavior =
+      "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette using this node's mode, gamma, and alphaThreshold.";
+  } else if (spec.type === "paletteMap") {
+    paletteBehavior =
+      "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette for nearest-RGB color distance matching (no default luminance mapping).";
+  } else if (spec.type === "paletteCycle") {
+    paletteBehavior =
+      "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette for cyclic index rotation (no default luminance mapping).";
+  } else {
+    paletteBehavior =
+      "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) applies one default stepped luminance mapping (gamma=1) to this node's output while preserving alpha; omitted keeps original output unchanged.";
+  }
   return {
     type: spec.type,
     summary: spec.summary,

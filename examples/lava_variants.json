@@ -1,0 +1,90 @@
+{
+  "variants": [
+    {
+      "name": "ocean_caustics",
+      "overrides": {
+        "palette": [
+          "#071A2F",
+          "#0C2B4D",
+          "#11406E",
+          "#165A8E",
+          "#1B77A8",
+          "#2297BD",
+          "#32B6CC",
+          "#55D1D9",
+          "#83E5E3",
+          "#B3F2EC",
+          "#D9FAF5",
+          "#F5FFFD"
+        ]
+      }
+    },
+    {
+      "name": "cyber_neon",
+      "overrides": {
+        "palette": [
+          "#0D0726",
+          "#1D0F47",
+          "#39156E",
+          "#6B1B94",
+          "#B01EAE",
+          "#F02B9E",
+          "#FF5CC0",
+          "#FFA8DE",
+          "#D4F7FF",
+          "#6CEEFF",
+          "#24BCEE",
+          "#1A5EC2"
+        ]
+      }
+    },
+    {
+      "name": "prism_reverse",
+      "overrides": {
+        "nodePalettes": {
+          "lava_color": [
+            "#FF2E54",
+            "#FF5A36",
+            "#FF8E24",
+            "#FFC928",
+            "#F2F238",
+            "#9BE83C",
+            "#43D45B",
+            "#22C28E",
+            "#1EB8C7",
+            "#2798E8",
+            "#3E6CF0",
+            "#6B46E8",
+            "#A439DC",
+            "#DB36BA",
+            "#FF4F96",
+            "#FF85A6"
+          ],
+          "lava_flow": [
+            "#FF2E54",
+            "#FF5A36",
+            "#FF8E24",
+            "#FFC928",
+            "#F2F238",
+            "#9BE83C",
+            "#43D45B",
+            "#22C28E",
+            "#1EB8C7",
+            "#2798E8",
+            "#3E6CF0",
+            "#6B46E8",
+            "#A439DC",
+            "#DB36BA",
+            "#FF4F96",
+            "#FF85A6"
+          ]
+        },
+        "nodeParams": {
+          "lava_flow": {
+            "direction": "reverse"
+          }
+        }
+      }
+    }
+  ]
+}

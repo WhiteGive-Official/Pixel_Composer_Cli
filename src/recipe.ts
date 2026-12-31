@@ -258,6 +258,7 @@ function defaultParamValue(paramSpec: ParamSpec): ResolvedNodeParam {
 function parseGraphSection(
   obj: Record<string, unknown>,
   frames: number,
+  globalPaletteLength: number | undefined,
   issues: string[],
 ): { nodes: readonly ParsedGraphNode[]; output: string; compiled: CompiledGraph<ParsedGraphNode> } | undefined {
   let hasOutputField = true;
@@ -427,6 +428,28 @@ function parseGraphSection(
       labelSuffix: idLabel,
     });
 
+    const effectivePaletteLen = nodePalette?.length ?? globalPaletteLength;
+    if (
+      spec !== undefined &&
+      spec.type === "paletteCycle" &&
+      effectivePaletteLen !== undefined
+    ) {
+      const rs = typeof params.rangeStart === "number" ? params.rangeStart : 0;
+      const re = typeof params.rangeEnd === "number" ? params.rangeEnd : -1;
+      const effEnd = re === -1 ? effectivePaletteLen - 1 : re;
+      if (
+        rs < 0 ||
+        rs >= effectivePaletteLen ||
+        effEnd < 0 ||
+        effEnd >= effectivePaletteLen ||
+        rs > effEnd
+      ) {
+        issues.push(
+          `invalid paletteCycle segment [${rs}, ${re}] at ${nodePath}.params${idLabel} for palette length ${effectivePaletteLen} (expected 0 <= rangeStart <= rangeEnd < ${effectivePaletteLen}, or rangeEnd = -1)`,
+        );
+      }
+    }
+
     if (id !== undefined && spec !== undefined) {
       const parsedNode: ParsedGraphNode =
         nodePalette !== undefined
@@ -540,7 +563,7 @@ export function parseRecipe(value: unknown): Recipe {
 
   if (effect === "graph") {
     // Pass valid frames or default 1 so structural graph errors are still reported together.
-    const graphResult = parseGraphSection(value, frames ?? 1, issues);
+    const graphResult = parseGraphSection(value, frames ?? 1, palette?.length, issues);
     if (
       issues.length > 0 ||
       size === undefined ||

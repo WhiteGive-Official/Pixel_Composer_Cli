@@ -9,13 +9,18 @@ import {
   assertFileDoesNotClobberInputs,
   copyPresetToFile,
   describeNodeType,
+  extractPaletteFromPngFile,
   generateVariantsToDir,
+  getBuiltinPalette,
+  importPaletteFile,
   listCatalog,
   loadRawRecipeFile,
   previewRecipe,
   renderValidatedToDir,
   rewritePngNodePaths,
   runBatchManifest,
+  savePaletteJsonFile,
+  searchBuiltinPalettes,
   tuneRecipe,
   validateRecipeValue,
 } from "../../src/engine.ts";
@@ -117,6 +122,137 @@ server.tool(
         ...(loop !== undefined ? { loop } : {}),
       });
       return okJson({ ok: true, ...catalog });
+    } catch (err) {
+      return errText(err);
+    }
+  },
+);
+
+server.tool(
+  "pixelfx_palettes",
+  "List and search built-in pixel-art palettes (English/Chinese tags and color-count filters).",
+  {
+    query: z.string().optional(),
+    minColors: z.number().int().min(2).max(256).optional(),
+    maxColors: z.number().int().min(2).max(256).optional(),
+  },
+  async ({ query, minColors, maxColors }) => {
+    try {
+      const palettes = searchBuiltinPalettes({
+        ...(query !== undefined ? { query } : {}),
+        ...(minColors !== undefined ? { minColors } : {}),
+        ...(maxColors !== undefined ? { maxColors } : {}),
+      });
+      return okJson({
+        ok: true,
+        count: palettes.length,
+        palettes: palettes.map((p) => ({
+          id: p.id,
+          name: p.name,
+          colorCount: p.colors.length,
+          summary: p.summary,
+          tags: [...p.tags],
+          colors: [...p.colors],
+        })),
+      });
+    } catch (err) {
+      return errText(err);
+    }
+  },
+);
+
+server.tool(
+  "pixelfx_palette_get",
+  "Get a built-in palette by stable ID with normalized #RRGGBB colors ready for recipe palette arrays.",
+  {
+    id: z.string().min(1),
+  },
+  async ({ id }) => {
+    try {
+      const p = getBuiltinPalette(id);
+      return okJson({
+        ok: true,
+        palette: {
+          id: p.id,
+          name: p.name,
+          colorCount: p.colors.length,
+          summary: p.summary,
+          tags: [...p.tags],
+          colors: [...p.colors],
+        },
+      });
+    } catch (err) {
+      return errText(err);
+    }
+  },
+);
+
+server.tool(
+  "pixelfx_palette_import",
+  "Import a local .hex or .gpl palette file inside workRoot (no network reads), preserving order and duplicates, optionally saving JSON inside outRoot.",
+  {
+    filePath: z.string().min(1),
+    format: z.enum(["hex", "gpl"]).optional(),
+    maxColors: z.number().int().min(2).max(256).optional(),
+    outPath: z.string().min(1).optional(),
+    overwrite: z.boolean().optional(),
+  },
+  async ({ filePath, format, maxColors, outPath, overwrite }) => {
+    try {
+      const result = importPaletteFile(filePath, roots.workRoot, {
+        workRoot: roots.workRoot,
+        ...(format !== undefined ? { format } : {}),
+        ...(maxColors !== undefined ? { maxColors } : {}),
+      });
+      let savedFile: string | undefined;
+      if (outPath) {
+        const resolvedSrc = resolveSafeReadPath(filePath, roots.workRoot, roots.workRoot);
+        savedFile = savePaletteJsonFile(result, outPath, roots.outRoot, {
+          outRoot: roots.outRoot,
+          overwrite: overwrite === true,
+          protectedFiles: [resolvedSrc],
+        });
+      }
+      return okJson({
+        ok: true,
+        ...result,
+        ...(savedFile ? { file: savedFile } : {}),
+      });
+    } catch (err) {
+      return errText(err);
+    }
+  },
+);
+
+server.tool(
+  "pixelfx_palette_extract",
+  "Extract a deterministic 2-256 color palette from a local transparent PNG inside workRoot (ignoring alpha=0 pixels), optionally saving JSON inside outRoot.",
+  {
+    filePath: z.string().min(1),
+    maxColors: z.number().int().min(2).max(256).optional(),
+    outPath: z.string().min(1).optional(),
+    overwrite: z.boolean().optional(),
+  },
+  async ({ filePath, maxColors, outPath, overwrite }) => {
+    try {
+      const result = extractPaletteFromPngFile(filePath, roots.workRoot, {
+        workRoot: roots.workRoot,
+        ...(maxColors !== undefined ? { maxColors } : {}),
+      });
+      let savedFile: string | undefined;
+      if (outPath) {
+        const resolvedSrc = resolveSafeReadPath(filePath, roots.workRoot, roots.workRoot);
+        savedFile = savePaletteJsonFile(result, outPath, roots.outRoot, {
+          outRoot: roots.outRoot,
+          overwrite: overwrite === true,
+          protectedFiles: [resolvedSrc],
+        });
+      }
+      return okJson({
+        ok: true,
+        ...result,
+        ...(savedFile ? { file: savedFile } : {}),
+      });
     } catch (err) {
       return errText(err);
     }
