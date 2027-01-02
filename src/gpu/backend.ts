@@ -3,7 +3,8 @@ import {
   applyPaletteMapping,
   getNodeSpec,
 } from "../nodes/index.ts";
-import { unitToByte } from "../nodes/types.ts";
+import { outlineDirectionToCode } from "../nodes/effects.ts";
+import { clamp01, unitToByte } from "../nodes/types.ts";
 import type { DecodedAsset, PaletteRgb, StaticParamValue } from "../nodes/index.ts";
 import { getCompiledGraph, hasCompiledGraph, parseRecipe } from "../recipe.ts";
 import type { GraphRecipe, ParsedGraphNode, Recipe } from "../recipe.ts";
@@ -166,6 +167,11 @@ async function runGpuNode(
     );
   } else if (node.type === "outline") {
     const radius = staticParams.width as number;
+    const offset = (staticParams.offset as number | undefined) ?? 0;
+    const inside = staticParams.side === "inside" ? 1 : 0;
+    const dirCode = outlineDirectionToCode(staticParams.direction as string | undefined);
+    const sel256 = Math.round(clamp01((staticParams.selective as number | undefined) ?? 0) * 256);
+    const outlineOnly = staticParams.outlineOnly === true ? 1 : 0;
     const lum = unitToByte(staticParams.brightness as number);
     const alphaByte = unitToByte(staticParams.alpha as number);
     const threshByte = Math.max(1, Math.round((staticParams.threshold as number) * 255));
@@ -176,10 +182,15 @@ async function runGpuNode(
       height,
       {
         radius,
+        offset,
         lum,
         alphaByte,
         threshByte,
         useEight,
+        inside,
+        dirCode,
+        sel256,
+        outlineOnly,
       },
       timer,
     );

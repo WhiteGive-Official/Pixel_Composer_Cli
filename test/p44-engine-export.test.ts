@@ -560,39 +560,74 @@ test("CLI default render stays unchanged, CLI --engines writes one-shot exports,
     assert.equal(truncatedUnityFrames.every((f, i) => f.index === i), true);
     assert.notEqual(cmpUnity.frameCount, truncatedUnityFrames.length);
 
-    // 8. Child directory symlink/junction escaping outRoot must fail BEFORE writing any files
+    // 8. Child directory symlink/junction or relative traversal escaping outRoot must fail BEFORE writing any files
     const outRoot = path.join(tmpDir, "safe_out_root");
     const outsideDir = path.join(tmpDir, "outside_target");
     const escapeTaskDir = path.join(outRoot, "escape_task");
     fs.mkdirSync(escapeTaskDir, { recursive: true });
     fs.mkdirSync(outsideDir, { recursive: true });
-    fs.symlinkSync(
-      outsideDir,
-      path.join(escapeTaskDir, "engine"),
-      process.platform === "win32" ? "junction" : "dir",
-    );
-    const escapeReport = runBatchManifest(
-      {
-        tasks: [
+
+    let canCreateJunction = true;
+    try {
+      fs.symlinkSync(
+        outsideDir,
+        path.join(escapeTaskDir, "engine"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "EPERM" || code === "EACCES") {
+        canCreateJunction = false;
+      } else {
+        throw err;
+      }
+    }
+
+    if (canCreateJunction) {
+      const escapeReport = runBatchManifest(
+        {
+          tasks: [
+            {
+              id: "escape-engine-link",
+              recipe: path.resolve("presets/hit_spark.json"),
+              outDir: "escape_task",
+              overwrite: true,
+              engineExport: { targets: ["godot4", "unity6"] },
+            },
+          ],
+        },
+        tmpDir,
+        { outBaseDir: outRoot, outRoot },
+      );
+      assert.equal(escapeReport.ok, false);
+      assert.match(escapeReport.results[0]!.error ?? "", /outside allowed output root/i);
+      assert.deepEqual(fs.readdirSync(outsideDir), [], "external target directory must remain empty");
+      assert.equal(fs.existsSync(path.join(escapeTaskDir, "frames")), false);
+      assert.equal(fs.existsSync(path.join(escapeTaskDir, "spritesheet.png")), false);
+      assert.equal(fs.existsSync(path.join(escapeTaskDir, "preview.gif")), false);
+      assert.equal(fs.existsSync(path.join(escapeTaskDir, "metadata.json")), false);
+    }
+
+    assert.throws(
+      () =>
+        runBatchManifest(
           {
-            id: "escape-engine-link",
-            recipe: path.resolve("presets/hit_spark.json"),
-            outDir: "escape_task",
-            overwrite: true,
-            engineExport: { targets: ["godot4", "unity6"] },
+            tasks: [
+              {
+                id: "escape-relative-outroot",
+                recipe: path.resolve("presets/hit_spark.json"),
+                outDir: "../outside_target",
+                overwrite: true,
+                engineExport: { targets: ["godot4", "unity6"] },
+              },
+            ],
           },
-        ],
-      },
-      tmpDir,
-      { outBaseDir: outRoot, outRoot },
+          tmpDir,
+          { outBaseDir: outRoot, outRoot },
+        ),
+      /outside allowed output root/i,
     );
-    assert.equal(escapeReport.ok, false);
-    assert.match(escapeReport.results[0]!.error ?? "", /outside allowed output root/i);
     assert.deepEqual(fs.readdirSync(outsideDir), [], "external target directory must remain empty");
-    assert.equal(fs.existsSync(path.join(escapeTaskDir, "frames")), false);
-    assert.equal(fs.existsSync(path.join(escapeTaskDir, "spritesheet.png")), false);
-    assert.equal(fs.existsSync(path.join(escapeTaskDir, "preview.gif")), false);
-    assert.equal(fs.existsSync(path.join(escapeTaskDir, "metadata.json")), false);
 
     // 9. Target-type preflight must also run when engineExport is omitted
     const occupiedCoreDir = path.join(tmpDir, "occupied_core");

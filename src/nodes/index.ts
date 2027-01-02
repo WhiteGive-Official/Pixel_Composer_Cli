@@ -5,6 +5,7 @@ import { ditherNode } from "./dither.ts";
 import {
   applyPaletteMapping,
   blendNode,
+  blobifyNode,
   colorizeNode,
   glowNode,
   maskNode,
@@ -12,14 +13,17 @@ import {
 } from "./effects.ts";
 export type { PaletteMapMode, PaletteMapOptions } from "./effects.ts";
 export { applyPaletteMapping };
+import { extrude2dNode } from "./extrude.ts";
 import { treelineNode } from "./foliage.ts";
 import { gradientNode } from "./gradient.ts";
 import { pngNode } from "./image.ts";
 import { cumulusNode, ridgeNode, skyNode } from "./landscape.ts";
 import { levelsNode } from "./levels.ts";
-import { godRaysNode, rimLightNode } from "./lighting.ts";
+import { godRaysNode, normalLightNode, rimLightNode } from "./lighting.ts";
+import { smearNode } from "./motion.ts";
 import { paletteCycleNode, paletteMapNode } from "./palette.ts";
 import { particlesNode } from "./particles.ts";
+import { pixelCleanNode } from "./pixel-clean.ts";
 import {
   bloomNode,
   chromaticAberrationNode,
@@ -28,11 +32,11 @@ import {
   vignetteNode,
 } from "./postfx.ts";
 import { posterizeNode } from "./posterize.ts";
-import { dissolveNode, fractalNoiseNode, strokeNode } from "./procedural.ts";
+import { causticsNode, dissolveNode, fractalNoiseNode, strokeNode } from "./procedural.ts";
 import { ripplesNode } from "./ripples.ts";
 import { circleNode, noiseNode, ringNode } from "./shapes.ts";
 import { sparkleNode } from "./sparkle.ts";
-import { displaceNode, transformNode } from "./transform.ts";
+import { displaceNode, polarNode, transformNode } from "./transform.ts";
 import type { NodeSpec } from "./types.ts";
 
 export type {
@@ -83,6 +87,13 @@ const ALL_NODES: readonly NodeSpec[] = Object.freeze([
   chromaticAberrationNode,
   vignetteNode,
   colorAdjustNode,
+  polarNode,
+  pixelCleanNode,
+  smearNode,
+  extrude2dNode,
+  normalLightNode,
+  causticsNode,
+  blobifyNode,
 ]);
 
 export const PALETTE_NATIVE_NODE_TYPES: ReadonlySet<string> = new Set([

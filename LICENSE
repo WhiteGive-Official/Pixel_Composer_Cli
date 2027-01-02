@@ -1,0 +1,36 @@
+MIT License
+
+Copyright (c) 2026-2027 WhiteGive
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+Third-Party Notices & Reference Acknowledgments
+================================================================================
+
+1. Pixel Composer (https://github.com/Ttanasart-pt/Pixel-Composer)
+   MIT License — Copyright (c) 2023 Tanasart
+   Inspires node workflow concepts and deterministic TypeScript/WGSL adaptations
+   of 2D pixel-art algorithms (selective/directional outlining, pixel cleanup,
+   motion smear, 2D pixel extrusion, posterized 2D normal lighting, metaball
+   blobify, polar coordinate warps, and keyframe looping/drivers).
+
+2. cleanEdge Pixel-Art Rotation & Slope Algorithm
+   MIT License — Copyright (c) 2022 torcado
+   Adapted into TypeScript in `src/nodes/transform.ts` (`algorithm: "cleanEdge"`).

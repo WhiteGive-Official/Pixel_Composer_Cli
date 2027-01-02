@@ -78,7 +78,15 @@ node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --
 # Full render (frames/*.png, spritesheet.png, preview.gif, metadata.json)
 node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
 
-# Optional CPU worker_threads parallelism for heavy renders or multi-task batches (default 1)
+# Inline overrides (--seed, repeatable --set), union bbox --trim, and integer --scale upscale
+node src/cli.ts render presets/hit_spark.json --out output/hit_2x --trim --scale 2 --seed 99 --set impact_ring.softness=0.1 --set sparks.count=12
+node src/cli.ts preview presets/arcane_vortex.json --out output/work/vortex.png --set spiral_arms.twist=2.0
+
+# CLI version / help (structured JSON)
+node src/cli.ts --version
+node src/cli.ts --help
+
+# Optional CPU worker_threads parallelism (reusable WorkerPool for heavy renders & multi-task batches)
 node src/cli.ts render presets/nebula.json --out output/p53/nebula --workers 4
 node src/cli.ts batch examples/batch_manifest.json --workers 4
 
@@ -90,8 +98,8 @@ node src/cli.ts batch examples/batch_manifest.json --backend auto
 node scripts/benchmark.ts --label local --repeats 3 --workers 1,2,4,8 --out output/p53/bench.json
 node scripts/benchmark.ts --label p54 --repeats 5 --gpu-only --out output/p54/bench_gpu.json
 
-# Optional Godot 4 & Unity 6 multi-row atlas export (default render unchanged)
-node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --pivot 0.5,0.5 --loop false --anim-name hit_spark
+# Optional Godot 4 & Unity 6 multi-row atlas export (with optional 1px --atlas-extrude edge clamping)
+node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --atlas-extrude --pivot 0.5,0.5 --loop false --anim-name hit_spark
 
 # Batch render manifest (preflights unique IDs & outDirs; partial failure preserves successes)
 node src/cli.ts batch examples/batch_manifest.json
@@ -184,6 +192,8 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 | [`presets/granite_valley.json`](presets/granite_valley.json) | `graph` | Loop | Painterly `320×180` daylight granite `mesa` monolith with drifting golden-bellied `floating` `cumulus`, autumn `treeline` conifers & rocks, and `glassy` `reflect` lake |
 | [`presets/pastel_dusk_lake.json`](presets/pastel_dusk_lake.json) | `graph` | Loop | Painterly `320×180` pastel rose-peach sunset lake with stepped-halo `celestial` sun, swept `ribbon` `cumulus`, `alpine` `ridge`, mixed autumn `treeline`, and `glassy` `reflect` |
 | [`presets/starry_fjord.json`](presets/starry_fjord.json) | `graph` | Loop | Painterly `320×180` starry alpine fjord night with `stripes` `sky`, `dotted` cross `sparkle` stars, stepped-halo crescent `celestial` moon, snowy `alpine` `ridge`, pine `treeline`, and `glassy` `reflect` |
+| [`presets/arcane_vortex.json`](presets/arcane_vortex.json) | `graph` | Loop | Transparent `64×64` arcane sigil vortex wrapping seamless `caustics` through `polar` spiral coordinates with `sine`-driven glyph ring and selective `outline` |
+| [`presets/rune_relic.json`](presets/rune_relic.json) | `graph` | Loop | Transparent `64×64` faux-3D levitating rune relic using `transform` (`cleanEdge`), `pingpong` rotation, `normalLight` (posterized bands), `extrude2d`, selective `outline`, and wiggling `particles` |
 | [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | One-shot | P0 blue-purple magic shockwave |
 | [`examples/orb.json`](examples/orb.json) | `graph` | Loop | P1 cyan-green pulsing orb with branch reuse |
 | [`examples/comet.json`](examples/comet.json) | `graph` | One-shot | P1 warm-gold diagonal comet |
@@ -212,16 +222,17 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 - Legacy `shockwave` maps its 4 intensity tiers via `round(i * (N - 1) / 3)` to dynamic palettes, preserving the original 4-tier silhouette.
 - `metadata.json`, CLI `validate`/`render`, and MCP `pixelfx_validate`/`pixelfx_render` include `nodePalettes` whenever any node sets a local `palette`. `posterize` keeps its independent per-channel quantization semantics.
 - **Built-in palette library (18 original palettes)**: `gameboy_moss` (4), `amber_crt` (4), `twilight_cga` (8), `frost_fire` (8), `ocean_caustics` (12), `molten_lava` (12), `cyber_neon` (12), `forest_canopy` (8), `sunset_dune` (8), `rainbow_prism` (16), plus 8 landscape palettes: `emerald_sunbreak` (8), `alpine_dusk` (8), `misty_peaks` (8), `golden_horizon` (8), `pastel_sunset_lake` (8), `granite_canyon_gold` (8), `starry_fjord_night` (8), `storm_lighthouse_dusk` (8). Discover and reuse via CLI (`palettes`, `palette-get`) or MCP (`pixelfx_palettes`, `pixelfx_palette_get`).
-- **Import & PNG extraction**: CLI (`palette-import`, `palette-extract`) and MCP (`pixelfx_palette_import`, `pixelfx_palette_extract`) import local `.hex` (UTF-8 BOM stripped, `;` / `//` comments, order & duplicates preserved, line-numbered errors) and `.gpl` (`GIMP Palette` header, `#` comments, `Name:`/`Columns:` metadata, `0..255` RGB checked with line numbers), or extract 2–256 colors from local transparent PNGs (ignoring `alpha = 0`, preserving exact colors when under budget, deterministic bounded median-cut picking actual representative source colors when over budget, failing cleanly on `< 2` visible colors). Reuses existing size limits, `workRoot`/symlink checks, and output overwrite protections — no network reads, no file I/O during rendering.
+- **Import & PNG extraction**: CLI (`palette-import`, `palette-extract`) and MCP (`pixelfx_palette_import`, `pixelfx_palette_extract`) import local `.hex` (6-digit `#RRGGBB` or 8-digit `#RRGGBBAA`, UTF-8 BOM stripped, `;` / `//` comments, order & duplicates preserved, line-numbered errors), `.gpl` (`GIMP Palette` header, `#` comments, `Name:`/`Columns:` metadata, `0..255` RGB checked with line numbers), `.pal` (`JASC-PAL` `0100` format), and `.json` (LoSpec `{ name, colors }` or plain hex arrays), or extract 2–256 colors from local transparent PNGs (ignoring `alpha = 0`, preserving exact colors when under budget, deterministic bounded median-cut picking actual representative source colors when over budget, failing cleanly on `< 2` visible colors). Reuses existing size limits, `workRoot`/symlink checks, and output overwrite protections — no network reads, no file I/O during rendering.
 - **`paletteMap` vs `colorize` vs `paletteCycle`**:
   - `paletteMap`: matches each pixel's **actual RGB** to the nearest palette entry (`rgb` squared Euclidean default or `redmean`; equidistant ties pick the smallest index), preserving alpha (no default luminance re-mapping).
   - `paletteCycle`: rotates matched palette indices across frames (`forward`/`reverse`, integer `cycles`, `offset` with Euclidean modulo for negative values, optional `rangeStart`/`rangeEnd`, `exactMatch: true` keeps unmatched RGB untouched; duplicate colors select the first/smallest index; non-divisible `frameCount` wraps cleanly with no extra duplicate end frame). Pair with `paletteMap` upstream for arbitrary colorful inputs.
 - **Per-node variant/batch overrides**: `variants`, `batch`, and MCP `pixelfx_render` `overrides` accept `nodePalettes: { "<nodeId>": ["#RRGGBB", ...] }` (strictly validating node IDs and 2–256 color palettes without mutating source recipes).
 
-## Built-in Node Library (36 Nodes)
+## Built-in Node Library (43 Nodes)
 
-- **Core & VFX (23)**: `circle`, `ring`, `noise`, `fractalNoise`, `particles`, `stroke`, `png`, `outline`, `glow`, `blend` (`normal`, `add`, `multiply`, `screen`, `overlay`, `softLight`, `hardLight`, `darken`, `lighten`, `subtract`, `colorDodge`), `colorize`, `mask`, `transform` (with `flipX`/`flipY`), `displace`, `dissolve`, `posterize`, `levels`, `gradient`, `cellular`, `ripples`, `sparkle` (`solid` and `dotted` night-sky cross stars), `paletteMap`, `paletteCycle`.
-- **Painterly Landscape, Foliage, Celestial, Lighting, Dither & Optical Post-FX (13)**: `sky` (with horizontal `stripes` horizon banding), `cumulus` (`bank`, `floating`, `ribbon`, `parted` with underside horizon lighting), `ridge` (`smooth`, `ridged`, `terrace`, `jagged`, `alpine`, `mesa`, `canyon`; `painterly` two-tone strata shading & `snowLine`), `treeline` (`conifer`, `deciduous`, `mixed`, `rocks`), `celestial` (palette-native `sun`/`fullMoon`/`crescent` with stepped concentric halo rings), `godRays`, `rimLight`, `dither` (11 patterns incl. `screentone` & `stripes`), `reflect` (`wavy` & `glassy` mirror water), `bloom`, `chromaticAberration`, `vignette`, `colorAdjust`.
+- **Core & VFX (23)**: `circle`, `ring`, `noise`, `fractalNoise`, `particles` (multi-cycle seamless `stream` prewarm even when `life > frames`, plus `wiggleAmp`/`wiggleFreq` & `sizeCurve: "shrink" | "grow" | "bell"`), `stroke`, `png`, `outline` (`outside`/`inside`, selective neighbor tinting `selective`, 8-sector `direction` compass, `offset` ring gap, `outlineOnly` — with full CPU/WebGPU parity), `glow`, `blend` (`normal`, `add`, `multiply`, `screen`, `overlay`, `softLight`, `hardLight`, `darken`, `lighten`, `subtract`, `colorDodge`), `colorize`, `mask`, `transform` (`nearest`, palette-preserving `cleanEdge` 45°/2:1 slope reconstruction, `scale2x`, `flipX`/`flipY`, `roundPosition`), `displace`, `dissolve`, `posterize`, `levels`, `gradient`, `cellular` (`f1`, `f2`, `edge`, exact constant-width `border`), `ripples`, `sparkle` (`solid` and `dotted` night-sky cross stars), `paletteMap`, `paletteCycle`.
+- **Pixel-Art Stylization, Warps, Faux-3D & Procedural VFX (7)**: `polar` (`cartesianToPolar`, `polarToCartesian`, `twirl`), `pixelClean` (2×2 L-corner `deCorner` + `deStray` + `fillPinhole`), `smear` (palette-safe motion streak with `spread` & `brightProportional`), `extrude2d` (faux-3D sprite walls with 1px `bevelHighlight` & hard `shadow` mode), `normalLight` (bevel + luminance-relief normals with posterized pixel-art `bands`), `caustics` (seamless gradient-warped `caustics`, harmonic `flow`, and crystalline `shard` noise), `blobify` (fast separable metaball coalescer).
+- **Painterly Landscape, Foliage, Celestial, Lighting, Dither & Optical Post-FX (13)**: `sky` (with horizontal `stripes` horizon banding), `cumulus` (`bank`, `floating`, `ribbon`, `parted` with underside horizon lighting), `ridge` (`smooth`, `ridged`, `terrace`, `jagged`, `alpine`, `mesa`, `canyon`; `painterly` two-tone strata shading & `snowLine`), `treeline` (`conifer`, `deciduous`, `mixed`, `rocks`), `celestial` (palette-native `sun`/`fullMoon`/`crescent` with stepped concentric halo rings), `godRays`, `rimLight`, `dither` (13 patterns incl. `screentone`, `stripes`, and serpentine `atkinson` / `floydSteinberg` error diffusion), `reflect` (`wavy` & `glassy` mirror water), `bloom`, `chromaticAberration`, `vignette`, `colorAdjust`.
 - Graphs support up to **64 nodes** per recipe. Run `node src/cli.ts describe <type>` for authoritative live ports, defaults, ranges, units, and animatability.
 
 ## Canvas Dimensions & Boundary Sampling
@@ -237,12 +248,20 @@ The distributable skill lives at [`skills/pixelfx/SKILL.md`](skills/pixelfx/SKIL
 - Normalized `x`/`y` coordinates scale by `width` and `height` separately; `circle` and `ring` radii (plus stroke width/curve and emitter radius) scale by the short side `min(width, height)` so circles stay round on non-square canvases. `png` preserves aspect ratio.
 - `transform` and `displace` accept an optional `"boundary"` enum (`"transparent"` default, `"clamp"`, or `"wrap"`). Sampling stays nearest-neighbor (crisp pixel edges). Note that `"wrap"` sampling prevents out-of-bounds transparent gaps during shifts/warps, but **does NOT by itself make arbitrary artwork spatially tileable**, and spatial tiling is distinct from temporal looping (`"loop": true`).
 
-## Looping & Keyframe Timing
+## Looping, Easings & Procedural Drivers
 
-Numeric keyframe tracks accept an optional boolean `"loop"` field:
+Numeric keyframe tracks support `loopMode` (plus backward-compatible boolean `"loop"`), 14 easing curves, and optional procedural `driver` modifiers:
 
-- `"loop": true` wraps the track with period `frames`: the last keyframe interpolates across the cycle boundary back to the first keyframe using the last keyframe's `easing` (the first keyframe may be later than frame `0`). Rendering still exports frames `0..frames-1`.
-- Omitted or `"loop": false` preserves legacy clamping outside `[first.frame, last.frame]`.
+- **`loopMode`**:
+  - `"hold"` (default / `loop: false`): clamps outside `[first.frame, last.frame]`.
+  - `"wrap"` (`loop: true`): wraps across the recipe `frames` period, interpolating from the last keyframe back to the first via the last keyframe's `easing`.
+  - `"loop"`: repeats the keyframe sub-range `[first.frame, last.frame)` cyclically across the timeline.
+  - `"pingpong"`: triangle-wave back-and-forth reflection across `[first.frame, last.frame]` without doubling endpoints.
+- **Easings**: `linear`, `step`, `smoothstep`, `easeIn`, `easeOut`, `easeInOut`, `cubicIn`, `cubicOut`, `cubicInOut`, `backIn`, `backOut`, `backInOut`, `bounceOut`, `elasticOut` (all final sampled values are safely clamped to parameter bounds).
+- **Procedural `driver`** (works even on a 1-keyframe track):
+  - `{ "kind": "sine", "amplitude": 0.1, "cycles": 1, "phase": 0 }`: seamless periodic oscillation when `cycles` is an integer.
+  - `{ "kind": "wiggle", "amplitude": 0.08, "frequency": 4, "octaves": 2, "seed": 1, "loop": true }`: deterministic 1D periodic flicker/shake.
+  - `{ "kind": "snap", "step": 0.125 }`: quantizes animation into crisp stepped pixel increments.
 
 Keep these three concepts distinct when checking animations:
 
@@ -254,7 +273,7 @@ Keep these three concepts distinct when checking animations:
 
 Engine export is **opt-in** via CLI (`--engines godot4,unity6`), MCP (`pixelfx_render` `engines`), or batch task (`engineExport`), leaving default exports unchanged and keeping core CLI dependencies engine-free.
 
-- Shared lossless RGBA8 grid atlas and versioned manifest (`schemaVersion: 1`, `origin: "top-left"`): `engine/atlas.png` and `engine/atlas.json` (with transparent `padding`, `columns`, `rows`, `fps`, `frameDurationMs`, `loop`, normalized `pivot`, and relative texture path). Atlas budget limit: `4096 px` per side / `4,194,304` total pixels.
+- Shared lossless RGBA8 grid atlas and versioned manifest (`schemaVersion: 1`, `origin: "top-left"`): `engine/atlas.png` and `engine/atlas.json` (with transparent `padding`, optional 1px `--atlas-extrude` / `atlasExtrude` border clamping into padding gutters to eliminate GPU tile seam bleeding, `columns`, `rows`, `fps`, `frameDurationMs`, `loop`, normalized `pivot`, and relative texture path). Atlas budget limit: `4096 px` per side / `4,194,304` total pixels.
 - **Godot 4** ([`engines/godot4/`](engines/godot4/README.md)): exports `engine/godot4/sprite_frames.json` and starter `sprite_frames.tres`, plus reusable `pixelfx_loader.gd` / `pixelfx_player.gd` (`AtlasTexture`, `SpriteFrames`, `TEXTURE_FILTER_NEAREST`, `Lossless`, `centered = false`, top-left `offset`).
 - **Unity 6** ([`engines/unity6/`](engines/unity6/README.md)): exports `engine/unity6/unity6_meta.json` (bottom-left Y-flipped `rect` and `pivot`), plus reusable `PixelFxAtlasImporter.cs` / `PixelFxPlayer.cs` (`Sprite.Create`, `FilterMode.Point`, `Uncompressed`, `alphaIsTransparency`, `mipmapEnabled = false`).
 - **Verification boundary**: atlas pixel round-trip slicing (asymmetric rects, non-center pivots, padded multi-row incomplete final rows), coordinate/pivot math, timing, loop/one-shot semantics, and CLI/MCP/batch protections are tested in Node.js; no local Godot 4 or Unity 6 editor runtime was available for live editor import testing.
@@ -263,7 +282,7 @@ Engine export is **opt-in** via CLI (`--engines godot4,unity6`), MCP (`pixelfx_r
 
 - **Cross-frame static subgraph cache**: scoped to each `createRenderer` instance with bounded limits (`16 MiB` / `64` entries). Only nodes that are explicitly time-independent, have no animated keyframe tracks, and whose upstream inputs are all static are reused across frames (e.g., `lava_cycle`'s static `fractalNoise` + `colorize` branches and `sword_glow`'s `png` node evaluate once per sequence). `particles`, `ripples`, `sparkle`, `paletteCycle`, flowing `fractalNoise`, `loop: true` `cellular`, and unknown node types stay dynamic. Returned frame buffers are always copied so caller mutations never pollute cached state.
 - **Hotspot optimizations**: `cellular` precomputes cell feature point offsets once per frame and compares squared distances before taking `Math.sqrt`; `fractalNoise` moves the octave loop outside `(y, x)` and reuses per-row lattice hashes across consecutive rows. All outputs remain bit-for-bit deterministic (exact match with the 21-recipe / 372-frame SHA256 baseline).
-- **Optional `worker_threads` (`--workers` / `workers`, `1..32`, default `1`)**: available on CLI `render`/`batch` and MCP `pixelfx_render`/`pixelfx_batch` (small renders below `131,072` total pixels automatically stay serial). Main thread owns all preflight checks, PNG decoding, and file writes; workers return transferred RGBA buffers cleanly and terminate in `finally`. On current small canvas budgets, serial + hotspot optimizations are often faster than cold-spawning workers due to Node TypeScript worker startup overhead; workers pay off on heavier high-resolution renders (e.g., `256×256×16` with large `glow`) and large multi-task batches.
+- **Optional `worker_threads` (`--workers` / `workers`, `1..32`, default `1`)**: available on CLI `render`/`batch` and MCP `pixelfx_render`/`pixelfx_batch` (small renders below `131,072` total pixels automatically stay serial). Main thread owns all preflight checks, PNG decoding, and file writes; a bounded reusable `WorkerPool` keeps warm worker threads alive across multi-task batches with zero-copy ArrayBuffer transfers and reliable teardown in `finally`.
 
 ## Optional WebGPU Backend (`--backend` / `backend`)
 
@@ -272,7 +291,7 @@ Engine export is **opt-in** via CLI (`--engines godot4,unity6`), MCP (`pixelfx_r
   - `cpu` (default): synchronous CPU engine (or `worker_threads` when `workers > 1`).
   - `auto`: uses WebGPU when a compatible adapter is available and the recipe contains GPU-supported nodes; safely falls back to CPU on missing runtime, unsupported recipes, or runtime faults, disclosing `fallbackReason`.
   - `webgpu`: requires an available adapter and at least one GPU-supported node; throws a clear error instead of falling back silently.
-- **First-batch WGSL compute shaders (exact integer arithmetic, byte-for-byte RGBA8 parity with CPU)**: `paletteMap` (2–256 colors, `rgb` / `512×`-scaled integer `redmean`, smallest-index tie-breaking, duplicates, alpha preservation), `paletteCycle` (forward/reverse, cycles, offset, local segments, duplicates, `exactMatch`), and `outline` (radii `1..6`, 4-way/8-way, alpha threshold, animated `brightness`/`alpha`, explicit node-level `palette`). Mixed graphs keep all other nodes on CPU without double colorization or shared-branch mutation.
+- **First-batch WGSL compute shaders (exact integer arithmetic, byte-for-byte RGBA8 parity with CPU)**: `paletteMap` (2–256 colors, `rgb` / `512×`-scaled integer `redmean`, smallest-index tie-breaking, duplicates, alpha preservation), `paletteCycle` (forward/reverse, cycles, offset, local segments, duplicates, `exactMatch`), and `outline` (radii `1..6`, 4-way/8-way, `outside`/`inside`, `offset`, 8-sector `direction`, `selective` neighbor tinting, `outlineOnly`, alpha threshold, animated `brightness`/`alpha`, explicit node-level `palette`). Mixed graphs keep all other nodes on CPU without double colorization or shared-branch mutation.
 - **Hardware reporting & resource safety**: software/fallback adapters (`isFallbackAdapter`, SwiftShader, llvmpipe, WARP/Microsoft Basic Render Driver) and unknown adapters are never labeled `hardwareAccelerated: true`. Pipelines and pooled buffers are bounded (`16 MiB` / `24` entries), device loss recovers on next acquisition, and GPU-assisted batches share a single session sequentially (avoiding duplicate devices or queue contention). All frames render in memory before writing files — zero partial exports on GPU failure.
 - **Real RTX 5060 Laptop GPU measurements** (`node 24.21.0`, `webgpu@0.6.2`, D3D12 driver `32.0.16.1088`, `isFallbackAdapter: false`, `deviceInitMs: 30.02 ms`, cold compile `9.70–14.55 ms` per shader once cached):
   - Small sprites (`48×48` to `64×64`) are typically **not accelerated** due to per-dispatch upload/readback overhead (`sword_palette_map` `48×48×1`: CPU `0.11 ms` vs GPU `0.34 ms`, `0.31×`; `comet`/`orb`/`fire`/`explosion`/`portal`/`smoke`: `0.67×–0.88×`; `lava_cycle`: `2.67 ms` vs `2.60 ms`, `1.02×`).
@@ -282,3 +301,11 @@ Engine export is **opt-in** via CLI (`--engines godot4,unity6`), MCP (`pixelfx_r
 
 - **PNG (`frames/*.png`, `spritesheet.png`) is the canonical baseline** for full non-premultiplied RGBA8 color and partial alpha transparency.
 - **GIF (`preview.gif`) is for quick preview only**: 1-bit transparency (`alpha < 128` mapped to transparent index `0` with `disposal = 2`), up to 255 opaque colors (exact mapping when `<= 255`; above 255, preserves exact high-frequency colors verbatim and maps remaining colors deterministically to active non-padding palette entries), and cumulative centisecond delays (`metadata.preview` keeps nominal `delayMs` and adds `frameDelaysMs`, `durationMs`, and `minDelayClamped` matching the written GIF). For 1–50 fps, cumulative timing error stays within ±5 ms (e.g., 12 fps yields 4000 ms for 48 frames and 3000 ms for 36 frames). For 51–60 fps, each frame is clamped to the 20 ms GIF minimum delay and `minDelayClamped: true` discloses the actual longer duration.
+- **Export Trim & Integer Upscale (`--trim` / `--scale 1..8`)**: `--trim` crops all frames uniformly to their non-empty union bounding box (recording `trim` & `sourceFrameWidth`/`sourceFrameHeight` in `metadata.json`); `--scale` exports crisp nearest-neighbor integer-upscaled PNG frames, spritesheet, and preview GIF.
+
+## License & Acknowledgments
+
+Released under the [MIT License](LICENSE).
+
+- Reference inspiration & pixel-art algorithm concepts adapted from [Ttanasart-pt/Pixel-Composer](https://github.com/Ttanasart-pt/Pixel-Composer) (MIT License, Copyright © 2023 Tanasart).
+- CleanEdge pixel-art rotation & slope reconstruction adapted from torcado's [cleanEdge](https://gist.github.com/torcado194/e2794f5a4b22049ac0a41f972d14c329) shader (MIT License, Copyright © 2022 torcado).

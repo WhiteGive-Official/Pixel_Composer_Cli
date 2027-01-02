@@ -78,7 +78,15 @@ node src/cli.ts variants presets/fire.json --spec examples/fire_variants.json --
 # 完整渲染输出（frames/*.png、spritesheet.png、preview.gif、metadata.json）
 node src/cli.ts render examples/sword_glow.json --out output/p3/sword_glow
 
-# 可选 CPU worker_threads 多线程并行（默认 1；小图自动保持串行）
+# 内联参数覆写（--seed、可重复 --set）、全序列联合包围盒裁剪（--trim）与整数倍无损放大（--scale）
+node src/cli.ts render presets/hit_spark.json --out output/hit_2x --trim --scale 2 --seed 99 --set impact_ring.softness=0.1 --set sparks.count=12
+node src/cli.ts preview presets/arcane_vortex.json --out output/work/vortex.png --set spiral_arms.twist=2.0
+
+# CLI 版本与帮助（输出合法 JSON）
+node src/cli.ts --version
+node src/cli.ts --help
+
+# 可选 CPU worker_threads 多线程并行（持久化 WorkerPool 复用，默认 1；小图自动保持串行）
 node src/cli.ts render presets/nebula.json --out output/p53/nebula --workers 4
 node src/cli.ts batch examples/batch_manifest.json --workers 4
 
@@ -90,8 +98,8 @@ node src/cli.ts batch examples/batch_manifest.json --backend auto
 node scripts/benchmark.ts --label local --repeats 3 --workers 1,2,4,8 --out output/p53/bench.json
 node scripts/benchmark.ts --label p54 --repeats 5 --gpu-only --out output/p54/bench_gpu.json
 
-# 可选：额外导出 Godot 4 与 Unity 6 多行精灵图集（不影响默认导出）
-node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --pivot 0.5,0.5 --loop false --anim-name hit_spark
+# 可选：额外导出 Godot 4 与 Unity 6 多行精灵图集（支持 --atlas-extrude 1px 边像素挤出防渗色）
+node src/cli.ts render presets/hit_spark.json --out output/hit_spark --engines godot4,unity6 --atlas-cols 4 --atlas-padding 2 --atlas-extrude --pivot 0.5,0.5 --loop false --anim-name hit_spark
 
 # 批量渲染清单（预检唯一 ID 与输出目录；单项失败不影响其余成功结果）
 node src/cli.ts batch examples/batch_manifest.json
@@ -184,6 +192,8 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`presets/granite_valley.json`](presets/granite_valley.json) | `graph` | 循环 | 手绘风 `320×180` 日间花岗岩平顶台地峡谷（`mesa` 岩层、`floating` 金底浮云、秋林松树与岸石 `treeline`、`glassy` 镜面湖 `reflect`） |
 | [`presets/pastel_dusk_lake.json`](presets/pastel_dusk_lake.json) | `graph` | 循环 | 手绘风 `320×180` 粉紫暮色湖畔（阶梯日晕 `celestial`、斜向彩带 `ribbon` 云、`alpine` 远山、秋林 `treeline` 与 `glassy` 镜面湖） |
 | [`presets/starry_fjord.json`](presets/starry_fjord.json) | `graph` | 循环 | 手绘风 `320×180` 星夜雪山峡湾（横条纹 `stripes` 夜空、点状星芒 `sparkle`、阶梯弯月 `celestial`、雪线 `alpine` 群峰、松林 `treeline` 与 `glassy` 镜面倒影） |
+| [`presets/arcane_vortex.json`](presets/arcane_vortex.json) | `graph` | 循环 | 透明前景 `64×64` 奥术漩涡法阵（`caustics` 经 `polar` 螺旋极坐标包裹 + `sine` 驱动光环 + 自动取邻色 `outline`） |
+| [`presets/rune_relic.json`](presets/rune_relic.json) | `graph` | 循环 | 透明前景 `64×64` 伪 3D 悬浮符文遗物（`transform` `cleanEdge` 旋转、`pingpong` 往复、`normalLight` 色带光照、`extrude2d` 挤出与正弦摆动 `particles`） |
 | [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | 一次性 | P0 蓝紫色魔法冲击波 |
 | [`examples/orb.json`](examples/orb.json) | `graph` | 循环 | P1 青绿色脉动能量球（体现分支复用） |
 | [`examples/comet.json`](examples/comet.json) | `graph` | 一次性 | P1 暖金色斜向拖尾彗星 |
@@ -212,16 +222,17 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 - 旧版 `shockwave` 的四档强度按 `round(i * (N - 1) / 3)` 映射至动态色板，完整保留原四档造型。
 - `metadata.json`、CLI `validate`/`render` 与 MCP `pixelfx_validate`/`pixelfx_render` 在存在节点独立色板时同步输出 `nodePalettes`。`posterize` 保持独立的通道色阶量化语义。
 - **内置调色板库（共 18 套原创）**：`gameboy_moss`（4）、`amber_crt`（4）、`twilight_cga`（8）、`frost_fire`（8）、`ocean_caustics`（12）、`molten_lava`（12）、`cyber_neon`（12）、`forest_canopy`（8）、`sunset_dune`（8）、`rainbow_prism`（16），以及 8 套风景专用色板：`emerald_sunbreak`（8）、`alpine_dusk`（8）、`misty_peaks`（8）、`golden_horizon`（8）、`pastel_sunset_lake`（8）、`granite_canyon_gold`（8）、`starry_fjord_night`（8）、`storm_lighthouse_dusk`（8）。支持通过 CLI（`palettes`、`palette-get`）与 MCP（`pixelfx_palettes`、`pixelfx_palette_get`）按中英文标签与色数发现和读取。
-- **导入与 PNG 提取**：CLI（`palette-import`、`palette-extract`）与 MCP（`pixelfx_palette_import`、`pixelfx_palette_extract`）支持导入本地 `.hex`（自动剥离 UTF-8 BOM、支持 `;`/`//` 注释、保留顺序与重复色、报告精确行号）与 `.gpl`（校验 `GIMP Palette` 文件头、`#` 注释、`Name:`/`Columns:`、`0..255` 通道与行号），以及从本地透明 PNG 提取 2～256 色（忽略 `alpha = 0`、未超额原色全量保留、超额使用确定性有界中位切分选取真实代表色、不足 2 色给出明确诊断）。复用既有大小限制、`workRoot`/符号链接边界与输出防覆盖保护，禁止网络读取，渲染阶段不执行文件 I/O。
+- **导入与 PNG 提取**：CLI（`palette-import`、`palette-extract`）与 MCP（`pixelfx_palette_import`、`pixelfx_palette_extract`）支持导入本地 `.hex`（兼容 6 位 `#RRGGBB` 与 8 位 `#RRGGBBAA`、自动剥离 UTF-8 BOM、支持 `;`/`//` 注释、保留顺序与重复色、报告精确行号）、`.gpl`（校验 `GIMP Palette` 文件头、`#` 注释、`Name:`/`Columns:`、`0..255` 通道与行号）、`.pal`（`JASC-PAL 0100` 标准格式）与 `.json`（LoSpec `{ name, colors }` 或纯十六进制数组），以及从本地透明 PNG 提取 2～256 色（忽略 `alpha = 0`、未超额原色全量保留、超额使用确定性有界中位切分选取真实代表色、不足 2 色给出明确诊断）。复用既有大小限制、`workRoot`/符号链接边界与输出防覆盖保护，禁止网络读取，渲染阶段不执行文件 I/O。
 - **`paletteMap` 与 `paletteCycle`**：
   - `paletteMap`：按输入像素**实际 RGB** 与目标色板的颜色距离做最近色匹配（默认欧氏平方 `rgb`，可选 `redmean`；等距优先取最小索引），保留透明度且不执行默认亮度映射。
   - `paletteCycle`：按色板索引随帧周期偏移（支持 `forward`/`reverse`、整数 `cycles`、负偏移欧氏取模 `offset`、可选局部色段 `rangeStart`/`rangeEnd`、`exactMatch: true` 保留未命中原色；重复色固定取首次出现/最小索引；非整除帧数自然回绕且不额外生成重复末帧）。任意彩色图可前置 `paletteMap` 后再循环。
 - **节点色板批量覆盖**：`variants`、`batch` 与 MCP `pixelfx_render` 的 `overrides` 支持 `nodePalettes: { "<nodeId>": ["#RRGGBB", ...] }`，严格校验节点 ID 与 2～256 色合法性，不污染源配方。
 
-## 内置节点库（共 36 种）
+## 内置节点库（共 43 种）
 
-- **基础与特效（23 种）**：`circle`、`ring`、`noise`、`fractalNoise`、`particles`、`stroke`、`png`、`outline`、`glow`、`blend`（支持 `normal`、`add`、`multiply`、`screen`、`overlay`、`softLight`、`hardLight`、`darken`、`lighten`、`subtract`、`colorDodge`）、`colorize`、`mask`、`transform`（支持 `flipX`/`flipY` 镜像翻转）、`displace`、`dissolve`、`posterize`、`levels`、`gradient`、`cellular`、`ripples`、`sparkle`（支持 `solid` 连续光束与 `dotted` 像素点状十字星芒）、`paletteMap`、`paletteCycle`。
-- **手绘像素风景、林线、天体光晕、遮挡光照、网点抖动与光学后处理（13 种）**：`sky`（支持 `stripes` 水平条纹暮色/夜空）、`cumulus`（支持 `bank` 云墙、`floating` 平底浮云、`ribbon` 斜向云带、`parted` 破云金边底光）、`ridge`（支持 `smooth`、`ridged`、`terrace`、`jagged`、`alpine` 阿尔卑斯三角峰、`mesa` 平顶花岗岩台地、`canyon` V 形峡谷，以及 `painterly` 双色分面/岩层与 `snowLine` 雪线）、`treeline`（支持 `conifer` 针叶松、`deciduous` 阔叶秋林、`mixed` 混合林、`rocks` 岸石）、`celestial`（原生色板 `sun`/`fullMoon`/`crescent` 弯月与阶梯同心像素光晕）、`godRays`、`rimLight`、`dither`（11 种纹理含 `screentone` 与 `stripes`）、`reflect`（`wavy` 波纹与 `glassy` 静水镜面微闪）、`bloom`、`chromaticAberration`、`vignette`、`colorAdjust`。
+- **基础与特效（23 种）**：`circle`、`ring`、`noise`、`fractalNoise`、`particles`（支持 `life > frames` 无状态多周期循环预热、正弦摆动 `wiggleAmp`/`wiggleFreq` 与 `sizeCurve: "shrink" | "grow" | "bell"`）、`stroke`、`png`、`outline`（支持 `outside`/`inside` 内外描边、`selective` 自动取邻色描边、8 方位 `direction` 过滤、`offset` 间隙与 `outlineOnly` 独立层，CPU/WebGPU 逐字节一致）、`glow`、`blend`（支持 `normal`、`add`、`multiply`、`screen`、`overlay`、`softLight`、`hardLight`、`darken`、`lighten`、`subtract`、`colorDodge`）、`colorize`、`mask`、`transform`（支持 `nearest`、严格保色的 `cleanEdge` 45°/2:1 斜率重构旋转缩放、`scale2x`、`flipX`/`flipY` 与整数吸附 `roundPosition`）、`displace`、`dissolve`、`posterize`、`levels`、`gradient`、`cellular`（`f1`/`f2`/`edge` 与无顶点收缩的等宽 `border`）、`ripples`、`sparkle`（支持 `solid` 连续光束与 `dotted` 像素点状十字星芒）、`paletteMap`、`paletteCycle`。
+- **像素风格化、极坐标扭曲、伪 3D 与程序化纹理（7 种）**：`polar`（`cartesianToPolar`、`polarToCartesian`、`twirl` 漩涡）、`pixelClean`（2×2 L 角去锯齿 `deCorner` + 孤立噪点清理 `deStray` + 针孔填补 `fillPinhole`）、`smear`（不混脏色的运动拖影，支持扇形 `spread` 与亮度成比例拉伸 `brightProportional`）、`extrude2d`（伪 3D 精灵厚壁挤出 + 1px 棱边高光 + 硬像素阴影 `shadow`）、`normalLight`（斜角/亮度法线贴图与像素色带化 `bands` 2D 光照）、`caustics`（无缝循环梯度扭曲水波焦散 `caustics`、谐波流光 `flow` 与晶体碎片 `shard`）、`blobify`（高效可分离融球合并器）。
+- **手绘像素风景、林线、天体光晕、遮挡光照、网点抖动与光学后处理（13 种）**：`sky`（支持 `stripes` 水平条纹暮色/夜空）、`cumulus`（支持 `bank` 云墙、`floating` 平底浮云、`ribbon` 斜向云带、`parted` 破云金边底光）、`ridge`（支持 `smooth`、`ridged`、`terrace`、`jagged`、`alpine` 阿尔卑斯三角峰、`mesa` 平顶花岗岩台地、`canyon` V 形峡谷，以及 `painterly` 双色分面/岩层与 `snowLine` 雪线）、`treeline`（支持 `conifer` 针叶松、`deciduous` 阔叶秋林、`mixed` 混合林、`rocks` 岸石）、`celestial`（原生色板 `sun`/`fullMoon`/`crescent` 弯月与阶梯同心像素光晕）、`godRays`、`rimLight`、`dither`（13 种纹理含 `screentone`、`stripes` 与蛇形扫描 `atkinson`/`floydSteinberg` 误差扩散）、`reflect`（`wavy` 波纹与 `glassy` 静水镜面微闪）、`bloom`、`chromaticAberration`、`vignette`、`colorAdjust`。
 - 单配方节点图上限已提升至 **64 节点**。执行 `node src/cli.ts describe <type>` 可查询权威的实时端口、默认值、参数范围、单位及可动画标志。
 
 ## 画布尺寸与边界采样
@@ -237,12 +248,20 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 - 归一化 `x`/`y` 坐标分别按宽、高换算；`circle` 与 `ring` 半径（以及描边宽度/曲率与粒子发射半径）按短边 `min(width, height)` 换算，保证矩形画布上依然保持正圆。`png` 保持素材原始比例。
 - `transform` 与 `displace` 提供显式 `"boundary"` 枚举参数（默认 `"transparent"`，可选 `"clamp"` 或 `"wrap"`），采样保持最近邻像素硬边。需注意：`"wrap"` 仅在位移或扭曲越界时做周期取样以避免意外透明缺口，**不代表任意画面天然可空间无缝平铺**，且空间平铺与时间循环（`"loop": true`）是两个独立概念。
 
-## 循环与关键帧时序
+## 循环、缓动与程序化驱动器
 
-数值关键帧轨道支持可选布尔字段 `"loop"`：
+数值关键帧轨道支持 `loopMode`（完全兼容旧版布尔 `"loop"`）、14 种缓动曲线与可选程序化 `driver` 修饰器：
 
-- `"loop": true` 以配方 `frames` 为周期：末键通过自身的 `easing` 跨过周期边界插值回首键（首键可晚于第 `0` 帧）。渲染输出仍仅为第 `0..frames-1` 帧。
-- 缺省或 `"loop": false` 保持原有行为，在 `[首键, 末键]` 区间外维持端值。
+- **`loopMode` 循环模式**：
+  - `"hold"`（默认 / `loop: false`）：在 `[首键, 末键]` 区间外维持端值。
+  - `"wrap"`（`loop: true`）：以配方 `frames` 为周期，末键通过自身的 `easing` 跨过周期边界插值回首键。
+  - `"loop"`：将 `[首键, 末键)` 子区间沿时间轴周期重复。
+  - `"pingpong"`：在 `[首键, 末键]` 之间三角波往复折返（不重复停留端点帧）。
+- **缓动曲线**：`linear`、`step`、`smoothstep`、`easeIn`、`easeOut`、`easeInOut`、`cubicIn`、`cubicOut`、`cubicInOut`、`backIn`、`backOut`、`backInOut`、`bounceOut`、`elasticOut`（最终采样值自动安全钳位至参数合法范围）。
+- **程序化 `driver`（单关键帧轨道即可驱动动画）**：
+  - `sine`（`amplitude`、`cycles`、`phase`）：整数 `cycles` 天然无缝周期呼吸/悬浮。
+  - `wiggle`（`amplitude`、`frequency`、`octaves`、`seed`、`loop`）：确定性 1D 周期抖动/火光闪烁。
+  - `snap`（`step`）：将连续变化量化为阶梯像素步进。
 
 验收循环动画时需明确区分以下三个概念：
 
@@ -254,7 +273,7 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 
 引擎导出为**显式可选**功能，通过 CLI（`--engines godot4,unity6`）、MCP（`pixelfx_render` 的 `engines` 参数）或批量任务（`engineExport`）触发，默认旧导出路径和格式保持不变，基础 CLI 不依赖任何引擎包。
 
-- 共用无损 RGBA8 多行网格图集与带版本可移植清单（`schemaVersion: 1`，左上角像素原点）：`engine/atlas.png` 与 `engine/atlas.json`（含透明 `padding`、`columns`、`rows`、`fps`、`frameDurationMs`、`loop`、归一化 `pivot` 及相对纹理文件名）。图集上限为单边 `4096 px`、总像素 `4,194,304`。
+- 共用无损 RGBA8 多行网格图集与带版本可移植清单（`schemaVersion: 1`，左上角像素原点）：`engine/atlas.png` 与 `engine/atlas.json`（含透明 `padding`、可选 1px `--atlas-extrude` / `atlasExtrude` 边缘挤出防采样渗色、`columns`、`rows`、`fps`、`frameDurationMs`、`loop`、归一化 `pivot` 及相对纹理文件名）。图集上限为单边 `4096 px`、总像素 `4,194,304`。
 - **Godot 4**（[`engines/godot4/`](engines/godot4/README.md)）：生成 `engine/godot4/sprite_frames.json` 与起步 `sprite_frames.tres`，并提供可复用 `pixelfx_loader.gd` / `pixelfx_player.gd`（`AtlasTexture`、`SpriteFrames`、`TEXTURE_FILTER_NEAREST`、`Lossless`、`centered = false` 与左上原点 `offset`）。
 - **Unity 6**（[`engines/unity6/`](engines/unity6/README.md)）：生成 `engine/unity6/unity6_meta.json`（已翻转至左下角原点的 `rect` 与 `pivot`），并提供可复用 `PixelFxAtlasImporter.cs` / `PixelFxPlayer.cs`（`Sprite.Create`、`FilterMode.Point`、`Uncompressed`、`alphaIsTransparency`、`mipmapEnabled = false`）。
 - **验证边界说明**：已完成非对称矩形、非中心锚点、带间距多行且末行未满图集的逐帧像素回切、坐标/锚点转换、播放时序、循环/单次语义及 CLI/MCP/批量路径与覆盖保护测试；本机未安装 Godot 4 / Unity 6 编辑器，未在真实引擎编辑器中执行实际导入验证。
@@ -263,7 +282,7 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 
 - **跨帧静态子图缓存**：严格限定在单个 `createRenderer` 实例作用域内（上限 `16 MiB` / `64` 条）。仅当节点自身无时间依赖、无动画轨道且所有上游均静态时才复用（例如 `lava_cycle` 的静态 `fractalNoise`/`colorize` 与 `sword_glow` 的 `png` 节点仅计算 1 次）。`particles`、`ripples`、`sparkle`、`paletteCycle`、带流动的 `fractalNoise`、`loop: true` 的 `cellular` 及未知节点类型均保守按动态处理；返回帧缓冲区始终拷贝，避免调用方修改污染缓存。
 - **计算热点优化**：`cellular` 按帧预计算格点特征偏移并用平方距离比较替代逐像素重复哈希、三角函数与 `Math.hypot`；`fractalNoise` 将倍频循环外提至 `(y, x)` 之外并跨行复用格点哈希。全部输出保持严格确定性（精确匹配 21 份旧配方 / 372 帧 SHA256 基线）。
-- **可选 `worker_threads`（`--workers` / `workers`，范围 `1..32`，默认 `1`）**：接入 CLI `render`/`batch` 与 MCP `pixelfx_render`/`pixelfx_batch`（总像素低于 `131,072` 的小任务自动走串行）。主线程保留全部输入/输出预检、PNG 解码与写盘控制，worker 仅负责计算并零拷贝传回帧缓冲且在结束时可靠释放。在当前小画布预算下，热点优化后的单线程常快于冷启动 worker（受 Node TypeScript worker 启动开销影响）；多线程收益主要体现在高负载重计算渲染（如 `256×256×16` 大半径 `glow`）与多任务批量队列。
+- **可选 `worker_threads`（`--workers` / `workers`，范围 `1..32`，默认 `1`）**：接入 CLI `render`/`batch` 与 MCP `pixelfx_render`/`pixelfx_batch`（总像素低于 `131,072` 的小任务自动走串行）。主线程保留全部输入/输出预检、PNG 解码与写盘控制，持久化有界 `WorkerPool` 在多任务批处理期间复用已预热的 worker 线程并通过零拷贝 ArrayBuffer 传回帧缓冲，在 `finally` 中可靠释放。
 
 ## 可选 WebGPU 后端（`--backend` / `backend`）
 
@@ -272,7 +291,7 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
   - `cpu`（默认）：CPU 渲染（`workers > 1` 时可启用 `worker_threads`）。
   - `auto`：适配器可用且配方包含受支持 GPU 节点时走 WebGPU；运行时缺失、无适用节点或执行失败时安全回退 CPU 并通过 `fallbackReason` 披露原因。
   - `webgpu`：严格要求可用适配器及至少一个受支持 GPU 节点，不可用或失败时直接返回清晰错误，不静默回退。
-- **首批 WGSL compute shader（纯整数/定点精确算法，与 CPU RGBA8 逐字节一致）**：`paletteMap`（2–256 色、`rgb` 与放大 512 倍的精确整数 `redmean`、等距取最小索引、重复色、透明度保留）、`paletteCycle`（正反向、循环次数、偏移、局部色段、重复色、`exactMatch`）、`outline`（半径 `1..6`、四/八邻域、透明度阈值、动画 `brightness`/`alpha`、显式节点独立 `palette`）。混合图中其余节点保留 CPU 执行，避免重复着色或污染共享分支。
+- **首批 WGSL compute shader（纯整数/定点精确算法，与 CPU RGBA8 逐字节一致）**：`paletteMap`（2–256 色、`rgb` 与放大 512 倍的精确整数 `redmean`、等距取最小索引、重复色、透明度保留）、`paletteCycle`（正反向、循环次数、偏移、局部色段、重复色、`exactMatch`）、`outline`（半径 `1..6`、四/八邻域、内外描边 `side`、偏移间隙 `offset`、8 方位 `direction`、邻色混合 `selective`、`outlineOnly`、透明度阈值、动画 `brightness`/`alpha`、显式节点独立 `palette`）。混合图中其余节点保留 CPU 执行，避免重复着色或污染共享分支。
 - **适配器披露与资源安全**：软件/回退适配器（`isFallbackAdapter`、SwiftShader、llvmpipe、WARP/Microsoft Basic Render Driver）及未知适配器绝不标记为 `hardwareAccelerated: true`。管线与缓冲池有界复用（`16 MiB` / `24` 条），设备丢失后下次获取自动重建；GPU 批量任务复用同一会话顺序执行，避免重复创建设备与并发争抢。全部帧在内存中完成后再写盘，GPU 失败零半残导出。
 - **本机 RTX 5060 Laptop GPU 实测**（Node `24.21.0`，`webgpu@0.6.2`，D3D12 驱动 `32.0.16.1088`，`isFallbackAdapter: false`，设备初始化 `30.02 ms`，着色器冷编译 `9.70–14.55 ms` 首次后缓存）：
   - 小图配方（`48×48`～`64×64`）受调度与读回开销主导，通常**未获加速**（`sword_palette_map` `48×48×1`：CPU `0.11 ms` vs GPU `0.34 ms`，`0.31×`；`comet`/`orb`/`fire`/`explosion`/`portal`/`smoke`：`0.67×–0.88×`；`lava_cycle`：`2.67 ms` vs `2.60 ms`，`1.02×`）。
@@ -282,3 +301,11 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 
 - **PNG（`frames/*.png`、`spritesheet.png`）是验收基准**，完整保留非预乘 RGBA8 色彩与半透明 alpha 通道。
 - **GIF（`preview.gif`）仅用于快速预览**：支持 1 位透明（`alpha < 128` 映射至透明索引 `0` 并使用 `disposal = 2` 防残影）、最多 255 个不透明色（`<= 255` 时精确无损映射；超过 255 色时优先原样保留高频主色，其余颜色确定性映射至非补齐的有效色槽），并采用累计整厘秒帧延迟（`metadata.preview` 兼容原标称 `delayMs`，新增 `frameDelaysMs`、`durationMs` 与 `minDelayClamped` 对齐实测 GIF）。在 1–50 fps 下累计时刻误差不超过 5 ms（例如 12 fps 下 48 帧为 4000 ms、36 帧为 3000 ms）；在 51–60 fps 下保留 20 ms 最短帧延迟并通过 `minDelayClamped: true` 披露实际更长的总时长。
+- **导出裁剪与整数放大（`--trim` / `--scale 1..8`）**：`--trim` 按全序列非透明联合包围盒统一裁切空白边距（并在 `metadata.json` 记录 `trim` 与 `sourceFrameWidth`/`sourceFrameHeight`）；`--scale` 以最近邻整数倍无损放大导出的 PNG 帧、雪碧图与预览 GIF。
+
+## 开源协议与致谢
+
+本项目基于 [MIT License](LICENSE) 开源。
+
+- 节点工作流与部分 2D 像素算法设计灵感参考自 [Ttanasart-pt/Pixel-Composer](https://github.com/Ttanasart-pt/Pixel-Composer)（MIT License，Copyright © 2023 Tanasart）。
+- CleanEdge 像素画保色旋转与斜率重构算法改编自 torcado 的 [cleanEdge](https://gist.github.com/torcado194/e2794f5a4b22049ac0a41f972d14c329) 着色器（MIT License，Copyright © 2022 torcado）。

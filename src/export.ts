@@ -14,10 +14,33 @@ export interface FrameRect {
   readonly height: number;
 }
 
+export interface TrimRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ExportOptions {
+  readonly scale?: number;
+  readonly trim?: boolean;
+}
+
+export const EXPORT_SCALE_LIMITS = {
+  min: 1,
+  max: 8,
+  maxSide: 4096,
+  maxTotalPixels: 16_777_216,
+} as const;
+
 export interface Metadata {
   readonly effect: Recipe["effect"];
   readonly frameWidth: number;
   readonly frameHeight: number;
+  readonly sourceFrameWidth?: number;
+  readonly sourceFrameHeight?: number;
+  readonly scale?: number;
+  readonly trim?: TrimRect;
   readonly frameCount: number;
   readonly fps: number;
   readonly seed: number;
@@ -392,8 +415,146 @@ export function formatFrameFileName(index: number, frameCount: number): string {
   return `${String(index).padStart(digits, "0")}.png`;
 }
 
-export function buildMetadata(recipe: Recipe): Metadata {
-  const { width, height } = getRecipeDimensions(recipe);
+export function validateExportScale(scale: number | undefined): number {
+  if (scale === undefined) return 1;
+  if (
+    typeof scale !== "number" ||
+    !Number.isInteger(scale) ||
+    scale < EXPORT_SCALE_LIMITS.min ||
+    scale > EXPORT_SCALE_LIMITS.max
+  ) {
+    throw new RangeError(
+      `Export scale (${String(scale)}) must be an integer between ${EXPORT_SCALE_LIMITS.min} and ${EXPORT_SCALE_LIMITS.max}`,
+    );
+  }
+  return scale;
+}
+
+export function computeUnionBoundingBox(
+  frames: readonly Uint8Array[],
+  width: number,
+  height: number,
+): TrimRect {
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (const frame of frames) {
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        if (frame[(rowOff + x) * 4 + 3]! === 0) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) {
+    return { x: 0, y: 0, width, height };
+  }
+  return {
+    x: minX,
+    y: minY,
+    width: maxX - minX + 1,
+    height: maxY - minY + 1,
+  };
+}
+
+export function transformFramesForExport(
+  frames: readonly Uint8Array[],
+  srcWidth: number,
+  srcHeight: number,
+  options?: ExportOptions,
+): {
+  readonly frames: readonly Uint8Array[];
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+  readonly trimRect?: TrimRect;
+} {
+  const scale = validateExportScale(options?.scale);
+  const doTrim = options?.trim === true;
+  if (scale === 1 && !doTrim) {
+    return { frames, width: srcWidth, height: srcHeight, scale: 1 };
+  }
+
+  const trimRect = doTrim
+    ? computeUnionBoundingBox(frames, srcWidth, srcHeight)
+    : undefined;
+  const cropX = trimRect ? trimRect.x : 0;
+  const cropY = trimRect ? trimRect.y : 0;
+  const cropW = trimRect ? trimRect.width : srcWidth;
+  const cropH = trimRect ? trimRect.height : srcHeight;
+
+  const dstW = cropW * scale;
+  const dstH = cropH * scale;
+  const totalPixels = dstW * dstH * frames.length;
+  if (
+    dstW > EXPORT_SCALE_LIMITS.maxSide ||
+    dstH > EXPORT_SCALE_LIMITS.maxSide ||
+    totalPixels > EXPORT_SCALE_LIMITS.maxTotalPixels
+  ) {
+    throw new RangeError(
+      `Scaled export ${dstW}x${dstH}x${frames.length} (${totalPixels} pixels) exceeds export limit (${EXPORT_SCALE_LIMITS.maxSide}px/side, ${EXPORT_SCALE_LIMITS.maxTotalPixels} total pixels)`,
+    );
+  }
+
+  const transformed: Uint8Array[] = [];
+  for (let f = 0; f < frames.length; f++) {
+    const src = frames[f]!;
+    const dst = new Uint8Array(dstW * dstH * 4);
+    for (let cy = 0; cy < cropH; cy++) {
+      const srcRow = (cropY + cy) * srcWidth;
+      for (let cx = 0; cx < cropW; cx++) {
+        const so = (srcRow + cropX + cx) * 4;
+        const a = src[so + 3]!;
+        if (a === 0) continue;
+        const r = src[so]!;
+        const g = src[so + 1]!;
+        const b = src[so + 2]!;
+        for (let sy = 0; sy < scale; sy++) {
+          const dstRow = (cy * scale + sy) * dstW;
+          for (let sx = 0; sx < scale; sx++) {
+            const doff = (dstRow + cx * scale + sx) * 4;
+            dst[doff] = r;
+            dst[doff + 1] = g;
+            dst[doff + 2] = b;
+            dst[doff + 3] = a;
+          }
+        }
+      }
+    }
+    transformed.push(dst);
+  }
+
+  return {
+    frames: transformed,
+    width: dstW,
+    height: dstH,
+    scale,
+    ...(trimRect !== undefined ? { trimRect } : {}),
+  };
+}
+
+export function buildMetadata(
+  recipe: Recipe,
+  resolvedDims?: {
+    readonly width: number;
+    readonly height: number;
+    readonly scale?: number;
+    readonly trimRect?: TrimRect;
+  },
+): Metadata {
+  const { width: srcWidth, height: srcHeight } = getRecipeDimensions(recipe);
+  const width = resolvedDims?.width ?? srcWidth;
+  const height = resolvedDims?.height ?? srcHeight;
+  const scale = resolvedDims?.scale ?? 1;
+  const trimRect = resolvedDims?.trimRect;
+  const hasTransform = scale > 1 || trimRect !== undefined;
   const sheetLayout = resolveSpritesheetLayout(recipe.frames, width, height);
   const frames: FrameRect[] = [];
   for (let i = 0; i < recipe.frames; i++) {
@@ -416,6 +577,14 @@ export function buildMetadata(recipe: Recipe): Metadata {
     effect: recipe.effect,
     frameWidth: width,
     frameHeight: height,
+    ...(hasTransform
+      ? {
+          sourceFrameWidth: srcWidth,
+          sourceFrameHeight: srcHeight,
+        }
+      : {}),
+    ...(scale > 1 ? { scale } : {}),
+    ...(trimRect !== undefined ? { trim: trimRect } : {}),
     frameCount: recipe.frames,
     fps: recipe.fps,
     seed: recipe.seed,
@@ -443,16 +612,19 @@ export function buildMetadata(recipe: Recipe): Metadata {
 
 export function exportArtifacts(
   recipe: Recipe,
-  frames: readonly Uint8Array[],
+  rawFrames: readonly Uint8Array[],
   outDir: string,
+  options?: ExportOptions,
 ): ExportResult {
-  if (frames.length !== recipe.frames) {
+  if (rawFrames.length !== recipe.frames) {
     throw new RangeError(
-      `Expected ${recipe.frames} frames for export, got ${frames.length}`,
+      `Expected ${recipe.frames} frames for export, got ${rawFrames.length}`,
     );
   }
 
-  const { width, height } = getRecipeDimensions(recipe);
+  const { width: srcWidth, height: srcHeight } = getRecipeDimensions(recipe);
+  const prepared = transformFramesForExport(rawFrames, srcWidth, srcHeight, options);
+  const { frames, width, height, scale, trimRect } = prepared;
   // Never clear or remove existing files in outDir.
   const resolvedOut = path.resolve(outDir);
   const framesDir = path.join(resolvedOut, "frames");
@@ -475,7 +647,12 @@ export function exportArtifacts(
   const previewPath = path.join(resolvedOut, "preview.gif");
   fs.writeFileSync(previewPath, gifBuf);
 
-  const metadata = buildMetadata(recipe);
+  const metadata = buildMetadata(recipe, {
+    width,
+    height,
+    scale,
+    ...(trimRect !== undefined ? { trimRect } : {}),
+  });
   const metadataPath = path.join(resolvedOut, "metadata.json");
   fs.writeFileSync(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, "utf8");
 

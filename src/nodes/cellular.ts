@@ -43,10 +43,11 @@ export const cellularNode: NodeSpec = {
       name: "metric",
       type: "enum",
       default: "f1",
-      values: ["f1", "f2", "edge"],
+      values: ["f1", "f2", "edge", "border"],
       unit: "none",
       animatable: false,
-      description: "f1=nearest center distance, f2=second nearest, edge=cell borders (f2-f1).",
+      description:
+        "f1=nearest center distance, f2=second nearest, edge=cell borders (f2-f1), border=exact constant-width Voronoi cell border distance (no vertex pinching).",
     },
     {
       name: "jitter",
@@ -251,6 +252,8 @@ export const cellularNode: NodeSpec = {
 
         let f1Sq = Number.POSITIVE_INFINITY;
         let f2Sq = Number.POSITIVE_INFINITY;
+        let mrX = 0;
+        let mrY = 0;
 
         for (let oy = -1; oy <= 1; oy++) {
           const cy = iy + oy;
@@ -281,6 +284,8 @@ export const cellularNode: NodeSpec = {
             if (dSq < f1Sq) {
               f2Sq = f1Sq;
               f1Sq = dSq;
+              mrX = dx;
+              mrY = dy;
             } else if (dSq < f2Sq) {
               f2Sq = dSq;
             }
@@ -288,7 +293,46 @@ export const cellularNode: NodeSpec = {
         }
 
         let val: number;
-        if (metric === "f2") {
+        if (metric === "border") {
+          // Exact perpendicular distance to closest Voronoi cell boundary (sh_voronoi_extra.fsh)
+          let minBorder = 8;
+          for (let oy = -1; oy <= 1; oy++) {
+            const cy = iy + oy;
+            const wy = loop ? wrapMod(cy, period) : cy;
+            const dyBase = cy - sy;
+            for (let ox = -1; ox <= 1; ox++) {
+              const cx = ix + ox;
+              const wx = loop ? wrapMod(cx, period) : cx;
+
+              let offX: number;
+              let offY: number;
+              if (cellOffX && cellOffY) {
+                const tIdx = loop
+                  ? wy * tableW + wx
+                  : (cy - tableBaseY) * tableW + (cx - tableBaseX);
+                offX = cellOffX[tIdx]!;
+                offY = cellOffY[tIdx]!;
+              } else {
+                const rx = hash2D(wx, wy, baseSeed);
+                const ry = hash2D(wx, wy, seedB);
+                offX = 0.5 + (rx - 0.5) * jitter;
+                offY = 0.5 + (ry - 0.5) * jitter;
+              }
+
+              const rX = cx + offX - sx;
+              const rY = dyBase + offY;
+              const diffX = rX - mrX;
+              const diffY = rY - mrY;
+              const diffSq = diffX * diffX + diffY * diffY;
+              if (diffSq > 1e-6) {
+                const dLen = Math.sqrt(diffSq);
+                const bDist = (0.5 * (mrX + rX) * diffX + 0.5 * (mrY + rY) * diffY) / dLen;
+                if (bDist < minBorder) minBorder = bDist;
+              }
+            }
+          }
+          val = clamp01(minBorder * 1.65);
+        } else if (metric === "f2") {
           val = clamp01(Math.sqrt(f2Sq) / 1.45);
         } else if (metric === "edge") {
           val = clamp01((Math.sqrt(f2Sq) - Math.sqrt(f1Sq)) * 1.4);

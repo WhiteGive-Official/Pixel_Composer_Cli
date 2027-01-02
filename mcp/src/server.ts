@@ -123,7 +123,7 @@ function loadRecipeInput(input: {
 
 const server = new McpServer({
   name: "pixelfx-mcp",
-  version: "0.1.0",
+  version: "0.2.0",
 });
 
 server.tool(
@@ -188,11 +188,11 @@ server.tool(
 
 server.tool(
   "pixelfx_palette_import",
-  "Import local .hex/.gpl preserving order and duplicates. Optionally save JSON.",
+  "Import local .hex/.gpl/.pal/.json palette preserving order and duplicates. Optionally save JSON.",
   {
     compact: z.boolean().optional(),
     filePath: z.string().min(1),
-    format: z.enum(["hex", "gpl"]).optional(),
+    format: z.enum(["hex", "gpl", "pal", "json"]).optional(),
     maxColors: z.number().int().min(2).max(256).optional(),
     outPath: z.string().min(1).optional(),
     overwrite: z.boolean().optional(),
@@ -524,9 +524,12 @@ server.tool(
     overwrite: z.boolean().optional(),
     workers: z.number().int().min(1).max(32).optional(),
     backend: z.enum(["cpu", "auto", "webgpu"]).optional(),
+    scale: z.number().int().min(1).max(8).optional(),
+    trim: z.boolean().optional(),
     engines: z.array(z.enum(["godot4", "unity6"])).min(1).optional(),
     atlasColumns: z.number().int().min(1).max(64).optional(),
     atlasPadding: z.number().int().min(0).max(16).optional(),
+    atlasExtrude: z.boolean().optional(),
     pivot: z
       .object({
         x: z.number().min(0).max(1),
@@ -546,9 +549,12 @@ server.tool(
     overwrite,
     workers,
     backend,
+    scale,
+    trim,
     engines,
     atlasColumns,
     atlasPadding,
+    atlasExtrude,
     pivot,
     loop,
     animationName,
@@ -568,13 +574,14 @@ server.tool(
       const hasEngineExtras =
         atlasColumns !== undefined ||
         atlasPadding !== undefined ||
+        atlasExtrude !== undefined ||
         pivot !== undefined ||
         loop !== undefined ||
         animationName !== undefined ||
         pixelsPerUnit !== undefined;
       if (!engines && hasEngineExtras) {
         throw new Error(
-          'Engine/atlas options (atlasColumns, atlasPadding, pivot, loop, animationName, pixelsPerUnit) require "engines" (godot4 and/or unity6)',
+          'Engine/atlas options (atlasColumns, atlasPadding, atlasExtrude, pivot, loop, animationName, pixelsPerUnit) require "engines" (godot4 and/or unity6)',
         );
       }
       const engineExport = engines
@@ -582,12 +589,20 @@ server.tool(
             targets: engines,
             ...(atlasColumns !== undefined ? { columns: atlasColumns } : {}),
             ...(atlasPadding !== undefined ? { padding: atlasPadding } : {}),
+            ...(atlasExtrude !== undefined ? { extrude: atlasExtrude } : {}),
             ...(pivot !== undefined ? { pivot } : {}),
             ...(loop !== undefined ? { loop } : {}),
             ...(animationName !== undefined ? { animationName } : {}),
             ...(pixelsPerUnit !== undefined ? { pixelsPerUnit } : {}),
           }
         : undefined;
+      const exportOptions =
+        scale !== undefined || trim !== undefined
+          ? {
+              ...(scale !== undefined ? { scale } : {}),
+              ...(trim !== undefined ? { trim } : {}),
+            }
+          : undefined;
       const exported = await renderValidatedToDirAsync(
         effectiveRaw,
         validated.recipe,
@@ -600,6 +615,7 @@ server.tool(
           allowOverwrite: overwrite === true,
           ...(workers !== undefined ? { workers } : {}),
           ...(backend !== undefined ? { backend } : {}),
+          ...(exportOptions ? { exportOptions } : {}),
           ...(engineExport ? { engineExport } : {}),
         },
       );

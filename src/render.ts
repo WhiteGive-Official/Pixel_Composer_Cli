@@ -419,9 +419,16 @@ const STATIC_SAFE_NODE_TYPES: ReadonlySet<string> = new Set([
   "chromaticAberration",
   "vignette",
   "colorAdjust",
+  "polar",
+  "pixelClean",
+  "smear",
+  "extrude2d",
+  "normalLight",
+  "blobify",
   // Conditionally static (checked individually below):
   "fractalNoise",
   "cellular",
+  "caustics",
   "cumulus",
   "ridge",
   "treeline",
@@ -465,6 +472,13 @@ function isNodeSelfStatic(node: ParsedGraphNode): boolean {
     const flowX = getStaticParamNumber(node, "flowX");
     const flowY = getStaticParamNumber(node, "flowY");
     if (flowX !== 0 || flowY !== 0) {
+      return false;
+    }
+  } else if (node.type === "caustics") {
+    const speed = getStaticParamNumber(node, "speed");
+    const flowX = getStaticParamNumber(node, "flowX");
+    const flowY = getStaticParamNumber(node, "flowY");
+    if (speed !== 0 || flowX !== 0 || flowY !== 0) {
       return false;
     }
   } else if (node.type === "ridge" || node.type === "treeline") {

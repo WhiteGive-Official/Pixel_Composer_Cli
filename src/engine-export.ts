@@ -25,6 +25,7 @@ export interface EngineExportOptions {
   readonly targets: readonly EngineTarget[];
   readonly columns?: number;
   readonly padding?: number;
+  readonly extrude?: boolean;
   readonly pivot?: PivotPoint;
   readonly loop?: boolean;
   readonly animationName?: string;
@@ -82,6 +83,7 @@ const ALLOWED_ENGINE_OPTION_KEYS = new Set([
   "targets",
   "columns",
   "padding",
+  "extrude",
   "pivot",
   "loop",
   "animationName",
@@ -104,6 +106,7 @@ export function normalizeEngineExportOptions(
   readonly targets: readonly EngineTarget[];
   readonly columns?: number;
   readonly padding: number;
+  readonly extrude: boolean;
   readonly pivot: PivotPoint;
   readonly loop: boolean;
   readonly animationName: string;
@@ -162,6 +165,16 @@ export function normalizeEngineExportOptions(
       );
     }
     padding = opts.padding;
+  }
+
+  let extrude = false;
+  if (Object.hasOwn(opts, "extrude") && opts.extrude !== undefined) {
+    if (typeof opts.extrude !== "boolean") {
+      throw new TypeError(
+        `engineExport.extrude must be a boolean (got ${JSON.stringify(opts.extrude)})`,
+      );
+    }
+    extrude = opts.extrude;
   }
 
   let pivotX = 0.5;
@@ -241,6 +254,7 @@ export function normalizeEngineExportOptions(
     targets,
     ...(columns !== undefined ? { columns } : {}),
     padding,
+    extrude,
     pivot: { x: pivotX, y: pivotY },
     loop,
     animationName,
@@ -355,6 +369,7 @@ export function composeGridAtlas(
   options?: {
     readonly columns?: number;
     readonly padding?: number;
+    readonly extrude?: boolean;
   },
 ): {
   readonly rgba: Uint8Array;
@@ -367,6 +382,7 @@ export function composeGridAtlas(
 } {
   const layout = computeGridAtlasLayout(frames.length, frameWidth, frameHeight, options);
   const { textureWidth, textureHeight, columns, rows, padding } = layout;
+  const doExtrude = options?.extrude === true && padding >= 1;
 
   const expectedFrameLen = frameWidth * frameHeight * 4;
   for (let i = 0; i < frames.length; i++) {
@@ -393,6 +409,51 @@ export function composeGridAtlas(
       const srcStart = y * rowBytes;
       const dstStart = (dstY + y) * atlasRowBytes + dstX * 4;
       out.set(frame.subarray(srcStart, srcStart + rowBytes), dstStart);
+      if (doExtrude) {
+        if (dstX > 0) {
+          out.set(frame.subarray(srcStart, srcStart + 4), dstStart - 4);
+        }
+        if (dstX + frameWidth < textureWidth) {
+          out.set(
+            frame.subarray(srcStart + rowBytes - 4, srcStart + rowBytes),
+            dstStart + rowBytes,
+          );
+        }
+      }
+    }
+
+    if (doExtrude) {
+      if (dstY > 0) {
+        out.set(frame.subarray(0, rowBytes), (dstY - 1) * atlasRowBytes + dstX * 4);
+        if (dstX > 0) {
+          out.set(frame.subarray(0, 4), (dstY - 1) * atlasRowBytes + (dstX - 1) * 4);
+        }
+        if (dstX + frameWidth < textureWidth) {
+          out.set(
+            frame.subarray(rowBytes - 4, rowBytes),
+            (dstY - 1) * atlasRowBytes + (dstX + frameWidth) * 4,
+          );
+        }
+      }
+      if (dstY + frameHeight < textureHeight) {
+        const lastRowStart = (frameHeight - 1) * rowBytes;
+        out.set(
+          frame.subarray(lastRowStart, lastRowStart + rowBytes),
+          (dstY + frameHeight) * atlasRowBytes + dstX * 4,
+        );
+        if (dstX > 0) {
+          out.set(
+            frame.subarray(lastRowStart, lastRowStart + 4),
+            (dstY + frameHeight) * atlasRowBytes + (dstX - 1) * 4,
+          );
+        }
+        if (dstX + frameWidth < textureWidth) {
+          out.set(
+            frame.subarray(lastRowStart + rowBytes - 4, lastRowStart + rowBytes),
+            (dstY + frameHeight) * atlasRowBytes + (dstX + frameWidth) * 4,
+          );
+        }
+      }
     }
 
     rects.push({ index: i, x: dstX, y: dstY, width: frameWidth, height: frameHeight });
@@ -578,6 +639,7 @@ export function exportEngineArtifacts(
   const atlas = composeGridAtlas(frames, frameWidth, frameHeight, {
     ...(norm.columns !== undefined ? { columns: norm.columns } : {}),
     padding: norm.padding,
+    extrude: norm.extrude,
   });
 
   const manifest = buildPortableAtlasManifest(recipe, atlas, {

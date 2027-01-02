@@ -17,8 +17,12 @@ import {
   validateBackendOption,
 } from "./gpu/index.ts";
 import type { RenderBackend, RenderBackendInfo } from "./gpu/index.ts";
-import { exportArtifacts } from "./export.ts";
-import type { ExportResult } from "./export.ts";
+import {
+  EXPORT_SCALE_LIMITS,
+  exportArtifacts,
+  validateExportScale,
+} from "./export.ts";
+import type { ExportOptions, ExportResult } from "./export.ts";
 import { analyzeFrames, autoTuneRecipe, renderPreview } from "./inspect.ts";
 import type { AnalysisReport, PreviewResult, TuneOptions, TuneResult } from "./inspect.ts";
 import type { DecodedAsset } from "./nodes/index.ts";
@@ -35,6 +39,7 @@ import type { GraphRecipe, Recipe } from "./recipe.ts";
 import { renderFrames } from "./render.ts";
 import {
   MAX_WORKERS,
+  createWorkerPool,
   renderFramesWithWorkers,
   runChunkInWorker,
   validateWorkersOption,
@@ -448,9 +453,25 @@ export function renderValidatedToDir(
     readonly protectedFiles?: readonly string[];
     readonly allowOverwrite?: boolean;
     readonly engineExport?: EngineExportOptions;
+    readonly exportOptions?: ExportOptions;
   },
 ): ExportResult & { readonly engineExport?: EngineExportResult } {
   const resolvedOut = resolveSafeWritePath(outDir, baseDir, options?.outRoot);
+  const expScale = validateExportScale(options?.exportOptions?.scale);
+  if (expScale > 1 && options?.exportOptions?.trim !== true) {
+    const { width: fW, height: fH } = getRecipeDimensions(recipe);
+    const dstW = fW * expScale;
+    const dstH = fH * expScale;
+    if (
+      dstW > EXPORT_SCALE_LIMITS.maxSide ||
+      dstH > EXPORT_SCALE_LIMITS.maxSide ||
+      dstW * dstH * recipe.frames > EXPORT_SCALE_LIMITS.maxTotalPixels
+    ) {
+      throw new RangeError(
+        `Scaled export ${dstW}x${dstH}x${recipe.frames} exceeds export limit (${EXPORT_SCALE_LIMITS.maxSide}px/side, ${EXPORT_SCALE_LIMITS.maxTotalPixels} total pixels)`,
+      );
+    }
+  }
   const hasEngineExport =
     options !== undefined &&
     Object.hasOwn(options, "engineExport") &&
@@ -491,6 +512,7 @@ export function renderValidatedToDir(
     resolvedOut,
     outDir,
     hasEngineExport ? options.engineExport! : undefined,
+    options?.exportOptions,
   );
 }
 
@@ -500,9 +522,10 @@ function writeRenderedArtifacts(
   resolvedOut: string,
   outDir: string,
   engineExport?: EngineExportOptions,
+  exportOptions?: ExportOptions,
 ): ExportResult & { readonly engineExport?: EngineExportResult } {
   try {
-    const exported = exportArtifacts(recipe, frameBuffers, resolvedOut);
+    const exported = exportArtifacts(recipe, frameBuffers, resolvedOut, exportOptions);
     const displayDir = outDir.replace(/\\/g, "/");
     const engineResult =
       engineExport !== undefined
@@ -541,6 +564,7 @@ export async function renderValidatedToDirAsync(
     readonly protectedFiles?: readonly string[];
     readonly allowOverwrite?: boolean;
     readonly engineExport?: EngineExportOptions;
+    readonly exportOptions?: ExportOptions;
     readonly workers?: number;
     readonly backend?: RenderBackend;
   },
@@ -554,6 +578,21 @@ export async function renderValidatedToDirAsync(
   const workers = validateWorkersOption(options?.workers);
   const backend = options?.backend !== undefined ? validateBackendOption(options.backend) : undefined;
   const resolvedOut = resolveSafeWritePath(outDir, baseDir, options?.outRoot);
+  const expScale = validateExportScale(options?.exportOptions?.scale);
+  if (expScale > 1 && options?.exportOptions?.trim !== true) {
+    const { width: fW, height: fH } = getRecipeDimensions(recipe);
+    const dstW = fW * expScale;
+    const dstH = fH * expScale;
+    if (
+      dstW > EXPORT_SCALE_LIMITS.maxSide ||
+      dstH > EXPORT_SCALE_LIMITS.maxSide ||
+      dstW * dstH * recipe.frames > EXPORT_SCALE_LIMITS.maxTotalPixels
+    ) {
+      throw new RangeError(
+        `Scaled export ${dstW}x${dstH}x${recipe.frames} exceeds export limit (${EXPORT_SCALE_LIMITS.maxSide}px/side, ${EXPORT_SCALE_LIMITS.maxTotalPixels} total pixels)`,
+      );
+    }
+  }
   const hasEngineExport =
     options !== undefined &&
     Object.hasOwn(options, "engineExport") &&
@@ -631,6 +670,7 @@ export async function renderValidatedToDirAsync(
     resolvedOut,
     outDir,
     hasEngineExport ? options.engineExport! : undefined,
+    options?.exportOptions,
   );
   return {
     ...written,
@@ -1457,6 +1497,7 @@ export async function runBatchManifestAsync(
     const concurrency = Math.min(workers, Math.max(1, os.availableParallelism()), validEntries.length);
     workersUsed = concurrency;
     let nextIdx = 0;
+    const pool = createWorkerPool(concurrency);
 
     const runWorkerLoop = async (): Promise<void> => {
       while (true) {
@@ -1474,7 +1515,7 @@ export async function runBatchManifestAsync(
           );
 
           const frameIndices = Array.from({ length: entry.validated.recipe.frames }, (_, i) => i);
-          const items = await runChunkInWorker(
+          const items = await pool.renderChunk(
             entry.effectiveRaw,
             entry.validated.assets,
             frameIndices,
@@ -1501,7 +1542,11 @@ export async function runBatchManifestAsync(
       }
     };
 
-    await Promise.all(Array.from({ length: concurrency }, () => runWorkerLoop()));
+    try {
+      await Promise.all(Array.from({ length: concurrency }, () => runWorkerLoop()));
+    } finally {
+      await pool.close();
+    }
   }
 
   // Assemble report in original manifest order.

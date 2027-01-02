@@ -12,9 +12,11 @@ export interface BuiltinPaletteEntry {
   readonly colors: readonly string[];
 }
 
+export type PaletteFileFormat = "hex" | "gpl" | "pal" | "json";
+
 export interface ImportedPaletteResult {
   readonly source: string;
-  readonly format: "hex" | "gpl";
+  readonly format: PaletteFileFormat;
   readonly name?: string;
   readonly colorCount: number;
   readonly colors: readonly string[];
@@ -406,8 +408,9 @@ function packedToHex(packed: number): string {
   return `#${byteToHex((packed >> 16) & 0xff)}${byteToHex((packed >> 8) & 0xff)}${byteToHex(packed & 0xff)}`;
 }
 
-const HEX_LINE_RE = /^#?([0-9a-fA-F]{6})$/;
+const HEX_LINE_RE = /^#?([0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?$/;
 const GPL_COLOR_RE = /^(\d+)\s+(\d+)\s+(\d+)(?:\s+.*)?$/;
+const PAL_COLOR_RE = /^(\d+)\s+(\d+)\s+(\d+)(?:\s+\d+)?$/;
 
 function finalizeTextColors(
   colors: string[],
@@ -531,11 +534,135 @@ export function parseGplPaletteText(
   };
 }
 
+export function parseJascPalPaletteText(
+  rawText: string,
+  label: string,
+  maxColors?: number,
+): { readonly colors: readonly string[] } {
+  const limit = validateTargetMaxColors(maxColors);
+  const lines = stripBom(rawText).split(/\r?\n/);
+  const colors: string[] = [];
+  let headerStage = 0; // 0 = JASC-PAL, 1 = 0100, 2 = declared count, 3 = RGB rows
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    const trimmed = lines[i]!.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith(";")) continue;
+
+    if (headerStage === 0) {
+      if (trimmed !== "JASC-PAL") {
+        throw new PaletteImportError(
+          `Invalid .pal header at ${label}:${lineNo}: expected "JASC-PAL", got ${JSON.stringify(trimmed)}`,
+        );
+      }
+      headerStage = 1;
+      continue;
+    }
+    if (headerStage === 1) {
+      if (!/^\d{4}$/.test(trimmed)) {
+        throw new PaletteImportError(
+          `Invalid .pal version at ${label}:${lineNo}: expected "0100", got ${JSON.stringify(trimmed)}`,
+        );
+      }
+      headerStage = 2;
+      continue;
+    }
+    if (headerStage === 2) {
+      if (!/^\d+$/.test(trimmed)) {
+        throw new PaletteImportError(
+          `Invalid .pal color count header at ${label}:${lineNo}: ${JSON.stringify(trimmed)}`,
+        );
+      }
+      headerStage = 3;
+      continue;
+    }
+
+    const match = PAL_COLOR_RE.exec(trimmed);
+    if (!match) {
+      throw new PaletteImportError(
+        `Invalid .pal color entry at ${label}:${lineNo}: ${JSON.stringify(trimmed)} (expected "R G B")`,
+      );
+    }
+    const r = Number.parseInt(match[1]!, 10);
+    const g = Number.parseInt(match[2]!, 10);
+    const b = Number.parseInt(match[3]!, 10);
+    if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) {
+      throw new PaletteImportError(
+        `Out-of-range .pal RGB channel at ${label}:${lineNo}: (${r}, ${g}, ${b}) must be in 0..255`,
+      );
+    }
+    colors.push(`#${byteToHex(r)}${byteToHex(g)}${byteToHex(b)}`);
+  }
+
+  if (headerStage < 3) {
+    throw new PaletteImportError(
+      `Invalid .pal file "${label}": incomplete JASC-PAL header`,
+    );
+  }
+
+  return { colors: finalizeTextColors(colors, label, limit) };
+}
+
+export function parseJsonPaletteText(
+  rawText: string,
+  label: string,
+  maxColors?: number,
+): { readonly name?: string; readonly colors: readonly string[] } {
+  const limit = validateTargetMaxColors(maxColors);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripBom(rawText));
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new PaletteImportError(`Invalid JSON palette "${label}": ${detail}`);
+  }
+
+  let rawColors: unknown;
+  let name: string | undefined;
+  if (Array.isArray(parsed)) {
+    rawColors = parsed;
+  } else if (typeof parsed === "object" && parsed !== null) {
+    const obj = parsed as Record<string, unknown>;
+    rawColors = obj.colors ?? obj.palette;
+    if (typeof obj.name === "string" && obj.name.trim() !== "") {
+      name = obj.name.trim();
+    }
+  }
+
+  if (!Array.isArray(rawColors)) {
+    throw new PaletteImportError(
+      `Invalid JSON palette "${label}": expected a hex color array or an object with a "colors" array (LoSpec / PixelFX format)`,
+    );
+  }
+
+  const colors: string[] = [];
+  for (let i = 0; i < rawColors.length; i++) {
+    const entry = rawColors[i];
+    if (typeof entry !== "string") {
+      throw new PaletteImportError(
+        `Invalid color at ${label}[${i}]: expected hex color string, got ${JSON.stringify(entry)}`,
+      );
+    }
+    const match = HEX_LINE_RE.exec(entry.trim());
+    if (!match) {
+      throw new PaletteImportError(
+        `Invalid hex color at ${label}[${i}]: ${JSON.stringify(entry)} (expected #RRGGBB or RRGGBB)`,
+      );
+    }
+    colors.push(`#${match[1]!.toUpperCase()}`);
+  }
+
+  return {
+    ...(name !== undefined ? { name } : {}),
+    colors: finalizeTextColors(colors, label, limit),
+  };
+}
+
 export function importPaletteFile(
   filePath: string,
   baseDir: string,
   options?: {
-    readonly format?: "hex" | "gpl";
+    readonly format?: PaletteFileFormat;
     readonly maxColors?: number;
     readonly workRoot?: string;
   },
@@ -568,10 +695,18 @@ export function importPaletteFile(
   const ext = path.extname(resolvedPath).toLowerCase();
   const format =
     options?.format ??
-    (ext === ".hex" ? "hex" : ext === ".gpl" ? "gpl" : undefined);
-  if (format !== "hex" && format !== "gpl") {
+    (ext === ".hex"
+      ? "hex"
+      : ext === ".gpl"
+        ? "gpl"
+        : ext === ".pal"
+          ? "pal"
+          : ext === ".json"
+            ? "json"
+            : undefined);
+  if (format !== "hex" && format !== "gpl" && format !== "pal" && format !== "json") {
     throw new PaletteImportError(
-      `Cannot determine palette format for "${filePath}" (expected .hex or .gpl extension, or pass explicit format)`,
+      `Cannot determine palette format for "${filePath}" (expected .hex, .gpl, .pal, or .json extension, or pass explicit format)`,
     );
   }
 
@@ -579,7 +714,11 @@ export function importPaletteFile(
   const parsed: { readonly name?: string; readonly colors: readonly string[] } =
     format === "hex"
       ? parseHexPaletteText(text, filePath, limit)
-      : parseGplPaletteText(text, filePath, limit);
+      : format === "gpl"
+        ? parseGplPaletteText(text, filePath, limit)
+        : format === "pal"
+          ? parseJascPalPaletteText(text, filePath, limit)
+          : parseJsonPaletteText(text, filePath, limit);
 
   return Object.freeze({
     source: filePath.replace(/\\/g, "/"),

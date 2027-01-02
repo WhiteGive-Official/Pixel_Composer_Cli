@@ -2,11 +2,13 @@
 Outs/
 outs/
 
-# Collaboration workspace
+# Collaboration & local worktree scratch
 .agent-channel-inbox/
+data/
 
 # Dependencies
 node_modules/
+mcp/node_modules/
 
 # Generated artifacts
 output/

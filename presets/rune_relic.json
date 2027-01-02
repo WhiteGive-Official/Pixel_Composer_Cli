@@ -1,0 +1,210 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 16,
+  "fps": 12,
+  "seed": 702,
+  "palette": [
+    "#181226",
+    "#36234A",
+    "#633B6E",
+    "#9E5B42",
+    "#CF8A3E",
+    "#F2BE54",
+    "#FFE89E",
+    "#FFFDF0"
+  ],
+  "nodes": [
+    {
+      "id": "outer_badge",
+      "type": "ring",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.48,
+        "radius": 0.22,
+        "width": 0.09,
+        "brightness": 0.78,
+        "softness": 0
+      }
+    },
+    {
+      "id": "inner_gem",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.48,
+        "radius": 0.085,
+        "brightness": 0.96,
+        "softness": 0.15
+      }
+    },
+    {
+      "id": "cross_spokes",
+      "type": "stroke",
+      "params": {
+        "x1": 0.32,
+        "y1": 0.48,
+        "x2": 0.68,
+        "y2": 0.48,
+        "width": 0.05,
+        "taperStart": 0.4,
+        "taperEnd": 0.4,
+        "brightness": 0.72,
+        "softness": 0
+      }
+    },
+    {
+      "id": "shape_a",
+      "type": "blend",
+      "inputs": {
+        "base": "outer_badge",
+        "layer": "cross_spokes"
+      },
+      "params": {
+        "mode": "lighten",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "rune_shape",
+      "type": "blend",
+      "inputs": {
+        "base": "shape_a",
+        "layer": "inner_gem"
+      },
+      "params": {
+        "mode": "lighten",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "rune_colored",
+      "type": "colorize",
+      "inputs": {
+        "image": "rune_shape"
+      },
+      "params": {
+        "mode": "stepped",
+        "gamma": 1,
+        "alphaThreshold": 0.1
+      }
+    },
+    {
+      "id": "levitate_spin",
+      "type": "transform",
+      "inputs": {
+        "image": "rune_colored"
+      },
+      "params": {
+        "algorithm": "cleanEdge",
+        "roundPosition": true,
+        "anchorX": 0.5,
+        "anchorY": 0.48,
+        "offsetY": {
+          "keyframes": [
+            { "frame": 0, "value": 0 }
+          ],
+          "driver": {
+            "kind": "sine",
+            "amplitude": 0.045,
+            "cycles": 1
+          }
+        },
+        "angle": {
+          "keyframes": [
+            { "frame": 0, "value": -12, "easing": "smoothstep" },
+            { "frame": 8, "value": 12, "easing": "smoothstep" }
+          ],
+          "loopMode": "pingpong"
+        }
+      }
+    },
+    {
+      "id": "lit_rune",
+      "type": "normalLight",
+      "inputs": {
+        "image": "levitate_spin"
+      },
+      "params": {
+        "lightMode": "directional",
+        "angle": -130,
+        "elevation": 48,
+        "bevelWidth": 4,
+        "bevelProfile": "circular",
+        "bumpStrength": 0.6,
+        "ambient": 0.42,
+        "diffuse": 0.85,
+        "specular": 0.35,
+        "bands": 4,
+        "outputMode": "lit"
+      }
+    },
+    {
+      "id": "extruded_rune",
+      "type": "extrude2d",
+      "inputs": {
+        "image": "lit_rune"
+      },
+      "params": {
+        "angle": 90,
+        "depth": 4,
+        "colorMode": "clone",
+        "shadeStart": 0.68,
+        "shadeEnd": 0.34,
+        "bevelHighlight": 0.35
+      }
+    },
+    {
+      "id": "outlined_rune",
+      "type": "outline",
+      "inputs": {
+        "image": "extruded_rune"
+      },
+      "params": {
+        "width": 1,
+        "side": "outside",
+        "selective": 0.3,
+        "brightness": 0.08,
+        "mode": "four"
+      }
+    },
+    {
+      "id": "wiggle_motes",
+      "type": "particles",
+      "palette": ["#9E5B42", "#F2BE54", "#FFE89E", "#FFFDF0"],
+      "params": {
+        "mode": "stream",
+        "x": 0.5,
+        "y": 0.72,
+        "emitRadius": 0.25,
+        "count": 14,
+        "direction": -90,
+        "spread": 36,
+        "speedMin": 0.9,
+        "speedMax": 1.6,
+        "gravity": -0.02,
+        "drag": 0.02,
+        "lifeMin": 14,
+        "lifeMax": 22,
+        "sizeMin": 0.9,
+        "sizeMax": 1.6,
+        "sizeCurve": "bell",
+        "wiggleAmp": 2.4,
+        "wiggleFreq": 1.5
+      }
+    },
+    {
+      "id": "final_relic",
+      "type": "blend",
+      "inputs": {
+        "base": "outlined_rune",
+        "layer": "wiggle_motes"
+      },
+      "params": {
+        "mode": "normal",
+        "opacity": 0.92
+      }
+    }
+  ],
+  "output": "final_relic"
+}

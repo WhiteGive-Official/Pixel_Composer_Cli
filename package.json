@@ -1,9 +1,27 @@
 {
   "name": "pixelfx",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Lightweight deterministic CPU pixel-art VFX node engine for AI agents",
+  "version": "0.2.0",
+  "license": "MIT",
+  "description": "Lightweight deterministic CPU/WebGPU pixel-art VFX node engine and CLI for AI agents",
   "type": "module",
+  "bin": {
+    "pixelfx": "./src/cli.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/WhiteGive-Official/Pixel_Composer_Cli.git"
+  },
+  "keywords": [
+    "pixel-art",
+    "vfx",
+    "spritesheet",
+    "gif",
+    "node-graph",
+    "cli",
+    "mcp",
+    "ai-agent",
+    "webgpu"
+  ],
   "engines": {
     "node": ">=24.0.0"
   },

@@ -53,6 +53,7 @@ test("preset search supports Chinese and English keywords and loop filter", () =
     loopOnly.map((p) => p.name).sort(),
     [
       "alpine_lake",
+      "arcane_vortex",
       "aurora",
       "cloudscape",
       "fire",
@@ -63,6 +64,7 @@ test("preset search supports Chinese and English keywords and loop filter", () =
       "pastel_dusk_lake",
       "portal",
       "rain",
+      "rune_relic",
       "shield",
       "starry_fjord",
       "sunbreak_clouds",

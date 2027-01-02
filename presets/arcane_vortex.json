@@ -1,0 +1,204 @@
+{
+  "effect": "graph",
+  "size": 64,
+  "frames": 16,
+  "fps": 12,
+  "seed": 701,
+  "palette": [
+    "#120826",
+    "#281452",
+    "#4B228A",
+    "#7A36C9",
+    "#24A8D8",
+    "#6BF0FF",
+    "#D6FCFF",
+    "#FFFFFF"
+  ],
+  "nodes": [
+    {
+      "id": "caustic_base",
+      "type": "caustics",
+      "params": {
+        "style": "flow",
+        "scale": 20,
+        "octaves": 3,
+        "warp": 0.12,
+        "sharpness": 3.2,
+        "speed": 1,
+        "loop": true,
+        "contrast": 1.35,
+        "brightness": 0.92,
+        "threshold": 0.22
+      }
+    },
+    {
+      "id": "spiral_arms",
+      "type": "polar",
+      "inputs": {
+        "image": "caustic_base"
+      },
+      "params": {
+        "mode": "cartesianToPolar",
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": 0.43,
+        "angle": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 0, "value": 0, "easing": "linear" },
+            { "frame": 15, "value": 337.5, "easing": "linear" }
+          ]
+        },
+        "twist": 1.25,
+        "distMode": "sqrt",
+        "tileX": 2,
+        "tileY": 1,
+        "boundary": "wrap"
+      }
+    },
+    {
+      "id": "outer_mask",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": 0.41,
+        "brightness": 1,
+        "softness": 0.45
+      }
+    },
+    {
+      "id": "clipped_arms",
+      "type": "mask",
+      "inputs": {
+        "image": "spiral_arms",
+        "mask": "outer_mask"
+      },
+      "params": {
+        "strength": 1,
+        "threshold": 0.1
+      }
+    },
+    {
+      "id": "core_glow",
+      "type": "circle",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.15 }
+          ],
+          "driver": {
+            "kind": "sine",
+            "amplitude": 0.025,
+            "cycles": 1
+          }
+        },
+        "brightness": 0.95,
+        "softness": 0.65
+      }
+    },
+    {
+      "id": "sigil_ring",
+      "type": "ring",
+      "params": {
+        "cx": 0.5,
+        "cy": 0.5,
+        "radius": {
+          "keyframes": [
+            { "frame": 0, "value": 0.34 }
+          ],
+          "driver": {
+            "kind": "sine",
+            "amplitude": 0.018,
+            "cycles": 1
+          }
+        },
+        "width": 0.04,
+        "brightness": 0.78,
+        "softness": 0.25
+      }
+    },
+    {
+      "id": "arms_plus_core",
+      "type": "blend",
+      "inputs": {
+        "base": "clipped_arms",
+        "layer": "core_glow"
+      },
+      "params": {
+        "mode": "screen",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "vortex_union",
+      "type": "blend",
+      "inputs": {
+        "base": "arms_plus_core",
+        "layer": "sigil_ring"
+      },
+      "params": {
+        "mode": "lighten",
+        "opacity": 0.85
+      }
+    },
+    {
+      "id": "colored_vortex",
+      "type": "colorize",
+      "inputs": {
+        "image": "vortex_union"
+      },
+      "params": {
+        "mode": "dither",
+        "gamma": 1.05,
+        "alphaThreshold": 0.16
+      }
+    },
+    {
+      "id": "glints",
+      "type": "sparkle",
+      "palette": ["#4B228A", "#6BF0FF", "#D6FCFF", "#FFFFFF"],
+      "params": {
+        "count": 8,
+        "sizeMin": 1,
+        "sizeMax": 3,
+        "points": "four",
+        "style": "dotted",
+        "margin": 0.22,
+        "duty": 0.6,
+        "twinkleSpeed": 1,
+        "loop": true
+      }
+    },
+    {
+      "id": "with_glints",
+      "type": "blend",
+      "inputs": {
+        "base": "colored_vortex",
+        "layer": "glints"
+      },
+      "params": {
+        "mode": "normal",
+        "opacity": 1
+      }
+    },
+    {
+      "id": "final_sigil",
+      "type": "outline",
+      "inputs": {
+        "image": "with_glints"
+      },
+      "params": {
+        "width": 1,
+        "side": "outside",
+        "selective": 0.35,
+        "brightness": 0.08,
+        "alpha": 1,
+        "mode": "four"
+      }
+    }
+  ],
+  "output": "final_sigil"
+}

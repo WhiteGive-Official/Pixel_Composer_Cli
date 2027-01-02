@@ -34,9 +34,9 @@ function getPx(buf: Uint8Array, w: number, x: number, y: number): [number, numbe
   return [buf[o]!, buf[o + 1]!, buf[o + 2]!, buf[o + 3]!];
 }
 
-test("all 36 built-in nodes are registered with complete metadata and reject invalid params", () => {
+test("all 43 built-in nodes are registered with complete metadata and reject invalid params", () => {
   const types = listNodeTypes().map((n) => n.type).sort();
-  assert.equal(types.length, 36);
+  assert.equal(types.length, 43);
   for (const t of ["posterize", "levels", "gradient", "cellular", "ripples", "sparkle"]) {
     assert.ok(types.includes(t), `missing new node ${t}`);
     const spec = getNodeSpec(t)!;

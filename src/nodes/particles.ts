@@ -8,6 +8,7 @@ import {
 import type { NodeSpec } from "./types.ts";
 
 const DEG_TO_RAD = Math.PI / 180;
+const TAU = Math.PI * 2;
 const MAX_PARTICLE_RADIUS = 6;
 
 function particleRng(seed: number): () => number {
@@ -37,7 +38,7 @@ function particleSeed(
 export const particlesNode: NodeSpec = {
   type: "particles",
   summary:
-    "Deterministic particle emitter supporting burst and seamless looping stream modes with parabolic gravity motion.",
+    "Deterministic particle emitter supporting burst and multi-cycle seamless looping stream modes with parabolic gravity, harmonic wiggle, and size curves.",
   inputs: [],
   params: [
     {
@@ -48,7 +49,7 @@ export const particlesNode: NodeSpec = {
       unit: "none",
       animatable: false,
       description:
-        "burst spawns particles once at startFrame; stream distributes births across frameCount for seamless looping.",
+        "burst spawns particles once at startFrame; stream distributes births across frameCount with stateless multi-cycle prewarm for seamless looping even when life > frameCount.",
     },
     {
       name: "x",
@@ -155,7 +156,7 @@ export const particlesNode: NodeSpec = {
       type: "integer",
       default: 5,
       min: 1,
-      max: 64,
+      max: 256,
       unit: "frames",
       animatable: false,
       description: "Minimum particle lifetime in frames.",
@@ -165,7 +166,7 @@ export const particlesNode: NodeSpec = {
       type: "integer",
       default: 10,
       min: 1,
-      max: 64,
+      max: 256,
       unit: "frames",
       animatable: false,
       description: "Maximum particle lifetime in frames.",
@@ -191,11 +192,41 @@ export const particlesNode: NodeSpec = {
       description: "Maximum initial particle radius in pixels.",
     },
     {
+      name: "sizeCurve",
+      type: "enum",
+      default: "shrink",
+      values: ["shrink", "grow", "bell"],
+      unit: "none",
+      animatable: false,
+      description:
+        "Radius envelope over lifetime: shrink (sparks/embers), grow (expanding smoke puffs), or bell (grow-then-fade magic motes).",
+    },
+    {
+      name: "wiggleAmp",
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 12,
+      unit: "px",
+      animatable: true,
+      description: "Perpendicular sinusoidal oscillation amplitude along trajectory (0 = pure ballistic path).",
+    },
+    {
+      name: "wiggleFreq",
+      type: "number",
+      default: 1.5,
+      min: 0.25,
+      max: 8,
+      unit: "cycles",
+      animatable: false,
+      description: "Number of sinusoidal wiggle cycles across each particle's lifetime.",
+    },
+    {
       name: "startFrame",
       type: "integer",
       default: 0,
       min: 0,
-      max: 63,
+      max: 255,
       unit: "frame",
       animatable: false,
       description: "Birth frame index used in burst mode.",
@@ -205,7 +236,7 @@ export const particlesNode: NodeSpec = {
       type: "integer",
       default: 0,
       min: 0,
-      max: 63,
+      max: 255,
       unit: "frames",
       animatable: false,
       description: "Optional stagger window for burst births starting at startFrame.",
@@ -247,6 +278,9 @@ export const particlesNode: NodeSpec = {
     const lMax = Math.max(params.lifeMin as number, params.lifeMax as number);
     const szMin = Math.min(params.sizeMin as number, params.sizeMax as number);
     const szMax = Math.max(params.sizeMin as number, params.sizeMax as number);
+    const sizeCurve = (params.sizeCurve as string | undefined) ?? "shrink";
+    const wiggleAmp = (params.wiggleAmp as number | undefined) ?? 0;
+    const wiggleFreq = (params.wiggleFreq as number | undefined) ?? 1.5;
 
     const startFrame = params.startFrame as number;
     const spawnWindow = params.spawnWindow as number;
@@ -254,73 +288,115 @@ export const particlesNode: NodeSpec = {
     for (let i = 0; i < count; i++) {
       const rand = particleRng(particleSeed(ctx.seed, ctx.nodeId, i, 0));
 
-      const spawnAngle = rand() * Math.PI * 2;
+      const spawnAngle = rand() * TAU;
       const spawnDist = Math.sqrt(rand()) * emitRadiusPx;
       const x0 = emitX + Math.cos(spawnAngle) * spawnDist;
       const y0 = emitY + Math.sin(spawnAngle) * spawnDist;
 
       const angle = dirRad + (rand() - 0.5) * spreadRad;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
       const speed = sMin + rand() * (sMax - sMin);
-      const vx = Math.cos(angle) * speed;
-      const vy = Math.sin(angle) * speed;
+      const vx = cosA * speed;
+      const vy = sinA * speed;
 
       const life = lMin + Math.floor(rand() * (lMax - lMin + 1));
       const baseSize = szMin + rand() * (szMax - szMin);
       const baseIntensity = 0.72 + rand() * 0.28;
       const birthOffset = rand();
 
-      let age: number;
-      if (mode === "stream") {
-        const birth = ((i + birthOffset * 0.85) / count) * frameCount;
-        age = (frameIndex - birth) % frameCount;
-        if (age < 0) age += frameCount;
-      } else {
-        const birth = startFrame + Math.floor(birthOffset * (spawnWindow + 1));
-        age = frameIndex - birth;
+      // Secondary PRNG stream for wiggle so primary PRNG sequence stays 100% identical to v0.1 baseline.
+      let wigglePhase = 0;
+      let wiggleScale = 1;
+      if (wiggleAmp > 0) {
+        const wRand = particleRng(particleSeed(ctx.seed, ctx.nodeId, i, 1));
+        wigglePhase = wRand() * TAU;
+        wiggleScale = 0.65 + wRand() * 0.7;
       }
 
-      if (age < 0 || age >= life) continue;
+      let baseAge: number;
+      let maxCycles = 1;
+      if (mode === "stream") {
+        const birth = ((i + birthOffset * 0.85) / count) * frameCount;
+        baseAge = (frameIndex - birth) % frameCount;
+        if (baseAge < 0) baseAge += frameCount;
+        // Stateless multi-cycle prewarm: overlap prior birth cycles when life > frameCount!
+        maxCycles = Math.floor(life / frameCount) + 1;
+      } else {
+        const birth = startFrame + Math.floor(birthOffset * (spawnWindow + 1));
+        baseAge = frameIndex - birth;
+      }
 
-      const effAge =
-        drag > 0 ? (1 - Math.pow(1 - drag, age)) / drag : age;
-      const px = x0 + vx * effAge;
-      const py = y0 + vy * effAge + 0.5 * gravity * age * age;
+      for (let c = 0; c < maxCycles; c++) {
+        const age = baseAge + c * frameCount;
+        if (age < 0 || age >= life) continue;
 
-      const u = clamp01(age / life);
-      const radius = Math.min(
-        MAX_PARTICLE_RADIUS,
-        Math.max(0.5, baseSize * (1 - u * 0.55)),
-      );
-      const fade = Math.pow(1 - u, 1.15);
-      const pAlpha = clamp01(fade * brightness);
-      const pLum = clamp01(baseIntensity * (1 - u * 0.65) * brightness);
-      if (pAlpha <= 0.01 || pLum <= 0.01) continue;
+        const effAge =
+          drag > 0 ? (1 - Math.pow(1 - drag, age)) / drag : age;
+        const u = clamp01(age / life);
 
-      const rCeil = Math.ceil(radius);
-      const minX = Math.max(0, Math.floor(px - rCeil));
-      const maxX = Math.min(width - 1, Math.ceil(px + rCeil));
-      const minY = Math.max(0, Math.floor(py - rCeil));
-      const maxY = Math.min(height - 1, Math.ceil(py + rCeil));
+        let px = x0 + vx * effAge;
+        let py = y0 + vy * effAge + 0.5 * gravity * age * age;
 
-      const lumByte = unitToByte(pLum);
-      const alphaByte = unitToByte(pAlpha);
+        if (wiggleAmp > 0) {
+          // Envelope ramps in smoothly from birth so emitter origin stays anchored.
+          const wEnv = Math.min(1, u * 3);
+          const wDisp =
+            Math.sin(u * wiggleFreq * TAU + wigglePhase) *
+            wiggleAmp *
+            wiggleScale *
+            wEnv;
+          px += -sinA * wDisp;
+          py += cosA * wDisp;
+        }
 
-      for (let y = minY; y <= maxY; y++) {
-        for (let x = minX; x <= maxX; x++) {
-          const dist = Math.hypot(x - px, y - py);
-          if (radius <= 0.85) {
-            if (x !== Math.round(px) || y !== Math.round(py)) continue;
-          } else if (dist > radius) {
-            continue;
-          }
-          const o = (y * width + x) * 4;
-          if (lumByte > out[o]!) {
-            out[o] = lumByte;
-            out[o + 1] = lumByte;
-            out[o + 2] = lumByte;
-          }
-          if (alphaByte > out[o + 3]!) {
-            out[o + 3] = alphaByte;
+        let sizeFactor: number;
+        if (sizeCurve === "grow") {
+          sizeFactor = 0.4 + u * 0.85;
+        } else if (sizeCurve === "bell") {
+          sizeFactor = 0.25 + 0.9 * Math.sin(u * Math.PI);
+        } else {
+          sizeFactor = 1 - u * 0.55;
+        }
+
+        const radius = Math.min(
+          MAX_PARTICLE_RADIUS,
+          Math.max(0.5, baseSize * sizeFactor),
+        );
+        const fade =
+          sizeCurve === "bell"
+            ? Math.sin(u * Math.PI)
+            : Math.pow(1 - u, 1.15);
+        const pAlpha = clamp01(fade * brightness);
+        const pLum = clamp01(baseIntensity * (1 - u * 0.65) * brightness);
+        if (pAlpha <= 0.01 || pLum <= 0.01) continue;
+
+        const rCeil = Math.ceil(radius);
+        const minX = Math.max(0, Math.floor(px - rCeil));
+        const maxX = Math.min(width - 1, Math.ceil(px + rCeil));
+        const minY = Math.max(0, Math.floor(py - rCeil));
+        const maxY = Math.min(height - 1, Math.ceil(py + rCeil));
+
+        const lumByte = unitToByte(pLum);
+        const alphaByte = unitToByte(pAlpha);
+
+        for (let y = minY; y <= maxY; y++) {
+          for (let x = minX; x <= maxX; x++) {
+            const dist = Math.hypot(x - px, y - py);
+            if (radius <= 0.85) {
+              if (x !== Math.round(px) || y !== Math.round(py)) continue;
+            } else if (dist > radius) {
+              continue;
+            }
+            const o = (y * width + x) * 4;
+            if (lumByte > out[o]!) {
+              out[o] = lumByte;
+              out[o + 1] = lumByte;
+              out[o + 2] = lumByte;
+            }
+            if (alphaByte > out[o + 3]!) {
+              out[o + 3] = alphaByte;
+            }
           }
         }
       }

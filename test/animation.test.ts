@@ -33,13 +33,22 @@ test("supports single-keyframe constant track and clamps outside range", () => {
   assert.equal(sampleNumberTrack(rangeTrack, 10), 50);
 });
 
-test("samples all five easing modes using start keyframe easing", () => {
+test("samples all easing modes using start keyframe easing", () => {
   assert.deepEqual(EASING_NAMES, [
     "linear",
     "step",
+    "smoothstep",
     "easeIn",
     "easeOut",
     "easeInOut",
+    "cubicIn",
+    "cubicOut",
+    "cubicInOut",
+    "backIn",
+    "backOut",
+    "backInOut",
+    "bounceOut",
+    "elasticOut",
   ]);
 
   assert.equal(applyEasing("linear", 0.25), 0.25);

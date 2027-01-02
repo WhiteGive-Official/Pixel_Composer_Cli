@@ -22,6 +22,8 @@ export const DITHER_PATTERNS = [
   "crosshatch",
   "stripes",
   "noise",
+  "atkinson",
+  "floydSteinberg",
 ] as const;
 
 export type DitherPattern = (typeof DITHER_PATTERNS)[number];
@@ -72,7 +74,7 @@ export function ditherSelectHigh(
     const raw = (BAYER_2X2[((py & 1) << 1) | (px & 1)]! + 0.5) / 4;
     return u > (invert ? 1 - raw : raw);
   }
-  if (pattern === "bayer4") {
+  if (pattern === "bayer4" || pattern === "atkinson" || pattern === "floydSteinberg") {
     const raw = (BAYER_4X4[((py & 3) << 2) | (px & 3)]! + 0.5) / 16;
     return u > (invert ? 1 - raw : raw);
   }
@@ -212,6 +214,174 @@ function findTwoClosestPaletteEntries(
   return [best2Idx, best1Idx, best2Dist / denom];
 }
 
+function findNearestPaletteColor(
+  r: number,
+  g: number,
+  b: number,
+  palette: PaletteRgb,
+): readonly [number, number, number] {
+  let best = palette[0]!;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < palette.length; i++) {
+    const c = palette[i]!;
+    const d = redmeanDistance(r, g, b, c[0], c[1], c[2]);
+    if (d < bestDist) {
+      bestDist = d;
+      best = c;
+      if (d === 0) break;
+    }
+  }
+  return best;
+}
+
+function runErrorDiffusionDither(
+  src: Uint8Array,
+  width: number,
+  height: number,
+  pattern: "atkinson" | "floydSteinberg",
+  colorMode: string,
+  steps: number,
+  gamma: number,
+  alphaThreshold: number,
+  palette: PaletteRgb,
+): Uint8Array {
+  const out = createEmptyImage(width, height);
+  const pixelCount = width * height;
+  const errR = new Float32Array(pixelCount);
+  const errG = new Float32Array(pixelCount);
+  const errB = new Float32Array(pixelCount);
+  const errA = new Float32Array(pixelCount);
+  const last = palette.length - 1;
+
+  const addErr = (
+    nx: number,
+    ny: number,
+    er: number,
+    eg: number,
+    eb: number,
+    ea: number,
+    weight: number,
+  ): void => {
+    if (nx < 0 || nx >= width || ny < 0 || ny >= height) return;
+    const idx = ny * width + nx;
+    errR[idx] = errR[idx]! + er * weight;
+    errG[idx] = errG[idx]! + eg * weight;
+    errB[idx] = errB[idx]! + eb * weight;
+    errA[idx] = errA[idx]! + ea * weight;
+  };
+
+  // Serpentine scan order eliminates directional diagonal worm artifacts
+  for (let y = 0; y < height; y++) {
+    const leftToRight = (y & 1) === 0;
+    const dir = leftToRight ? 1 : -1;
+    const startX = leftToRight ? 0 : width - 1;
+
+    for (let step = 0; step < width; step++) {
+      const x = startX + step * dir;
+      const idx = y * width + x;
+      const o = idx * 4;
+      const aByte = src[o + 3]!;
+      if (aByte === 0) continue;
+
+      if (colorMode === "alpha") {
+        const aBase = Math.pow(byteToUnit(aByte), gamma) * 255;
+        const aCur = Math.max(0, Math.min(255, aBase + errA[idx]!));
+        const qA = aCur >= 127.5 ? 255 : 0;
+        const ea = aCur - qA;
+        if (qA > 0) {
+          out[o] = src[o]!;
+          out[o + 1] = src[o + 1]!;
+          out[o + 2] = src[o + 2]!;
+          out[o + 3] = 255;
+        }
+        if (pattern === "atkinson") {
+          const w = 1 / 8;
+          addErr(x + dir, y, 0, 0, 0, ea, w);
+          addErr(x + 2 * dir, y, 0, 0, 0, ea, w);
+          addErr(x - dir, y + 1, 0, 0, 0, ea, w);
+          addErr(x, y + 1, 0, 0, 0, ea, w);
+          addErr(x + dir, y + 1, 0, 0, 0, ea, w);
+          addErr(x, y + 2, 0, 0, 0, ea, w);
+        } else {
+          addErr(x + dir, y, 0, 0, 0, ea, 7 / 16);
+          addErr(x - dir, y + 1, 0, 0, 0, ea, 3 / 16);
+          addErr(x, y + 1, 0, 0, 0, ea, 5 / 16);
+          addErr(x + dir, y + 1, 0, 0, 0, ea, 1 / 16);
+        }
+        continue;
+      }
+
+      const a = byteToUnit(aByte);
+      if (alphaThreshold > 0 && a < alphaThreshold) continue;
+      const outAlpha = alphaThreshold > 0 ? 255 : aByte;
+
+      let qr = 0;
+      let qg = 0;
+      let qb = 0;
+      let er = 0;
+      let eg = 0;
+      let eb = 0;
+
+      if (colorMode === "palette") {
+        const cr = Math.max(0, Math.min(255, src[o]! + errR[idx]!));
+        const cg = Math.max(0, Math.min(255, src[o + 1]! + errG[idx]!));
+        const cb = Math.max(0, Math.min(255, src[o + 2]! + errB[idx]!));
+        const match = findNearestPaletteColor(cr, cg, cb, palette);
+        qr = match[0];
+        qg = match[1];
+        qb = match[2];
+        er = cr - qr;
+        eg = cg - qg;
+        eb = cb - qb;
+      } else if (colorMode === "rgb") {
+        const cr = clamp01(Math.pow(byteToUnit(src[o]!), gamma) + errR[idx]! / 255);
+        const cg = clamp01(Math.pow(byteToUnit(src[o + 1]!), gamma) + errG[idx]! / 255);
+        const cb = clamp01(Math.pow(byteToUnit(src[o + 2]!), gamma) + errB[idx]! / 255);
+        qr = unitToByte(Math.round(cr * steps) / steps);
+        qg = unitToByte(Math.round(cg * steps) / steps);
+        qb = unitToByte(Math.round(cb * steps) / steps);
+        er = cr * 255 - qr;
+        eg = cg * 255 - qg;
+        eb = cb * 255 - qb;
+      } else {
+        // luminance ramp across palette
+        const lumBase = Math.pow(luminance(src[o]!, src[o + 1]!, src[o + 2]!), gamma);
+        const lumCur = clamp01(lumBase + errR[idx]!);
+        const pIdx = Math.max(0, Math.min(last, Math.round(lumCur * last)));
+        const c = palette[pIdx]!;
+        qr = c[0];
+        qg = c[1];
+        qb = c[2];
+        const qLum = last > 0 ? pIdx / last : 0;
+        er = lumCur - qLum;
+      }
+
+      out[o] = qr;
+      out[o + 1] = qg;
+      out[o + 2] = qb;
+      out[o + 3] = outAlpha;
+
+      if (pattern === "atkinson") {
+        // Classic Atkinson dithering: diffuses 6/8 of error to keep high pixel-art contrast!
+        const w = 1 / 8;
+        addErr(x + dir, y, er, eg, eb, 0, w);
+        addErr(x + 2 * dir, y, er, eg, eb, 0, w);
+        addErr(x - dir, y + 1, er, eg, eb, 0, w);
+        addErr(x, y + 1, er, eg, eb, 0, w);
+        addErr(x + dir, y + 1, er, eg, eb, 0, w);
+        addErr(x, y + 2, er, eg, eb, 0, w);
+      } else {
+        addErr(x + dir, y, er, eg, eb, 0, 7 / 16);
+        addErr(x - dir, y + 1, er, eg, eb, 0, 3 / 16);
+        addErr(x, y + 1, er, eg, eb, 0, 5 / 16);
+        addErr(x + dir, y + 1, er, eg, eb, 0, 1 / 16);
+      }
+    }
+  }
+
+  return out;
+}
+
 export const ditherNode: NodeSpec = {
   type: "dither",
   summary:
@@ -226,7 +396,7 @@ export const ditherNode: NodeSpec = {
       unit: "none",
       animatable: false,
       description:
-        "Dither pattern: screentone (solid->dots->checker->inv-dots->solid), checker, dots (25% halftone), hatch45, hatch135, crosshatch, stripes (1px horizontal pixel sky banding), bayer2, bayer4, bayer8, or deterministic noise.",
+        "Dither pattern: screentone (solid->dots->checker->inv-dots->solid), checker, dots (25% halftone), hatch45, hatch135, crosshatch, stripes (1px horizontal pixel sky banding), bayer2, bayer4, bayer8, noise, atkinson (6/8 high-contrast pixel-art error diffusion), or floydSteinberg.",
     },
     {
       name: "colorMode",
@@ -314,6 +484,20 @@ export const ditherNode: NodeSpec = {
     const seed = (ctx.seed ^ hashString(ctx.nodeId)) >>> 0;
     const palette = ctx.palette;
     const last = palette.length - 1;
+
+    if (pattern === "atkinson" || pattern === "floydSteinberg") {
+      return runErrorDiffusionDither(
+        src,
+        width,
+        height,
+        pattern,
+        colorMode,
+        steps,
+        gamma,
+        alphaThreshold,
+        palette,
+      );
+    }
 
     const pairCache =
       colorMode === "palette"

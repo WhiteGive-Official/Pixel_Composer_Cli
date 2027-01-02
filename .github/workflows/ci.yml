@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install core dependencies (CPU lightweight mode)
+        run: npm ci --omit=optional
+
+      - name: Run root typecheck and test suite
+        run: npm run check
+
+      - name: Install MCP adapter dependencies
+        run: npm --prefix mcp ci
+
+      - name: Run MCP typecheck and stdio E2E tests
+        run: npm --prefix mcp run check

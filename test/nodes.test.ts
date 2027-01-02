@@ -39,11 +39,13 @@ function setPx(
   img[o + 3] = rgba[3];
 }
 
-test("registry exports all 36 required nodes with complete metadata", () => {
+test("registry exports all 43 required nodes with complete metadata", () => {
   const types = listNodeTypes().map((n) => n.type).sort();
   assert.deepEqual(types, [
     "blend",
+    "blobify",
     "bloom",
+    "caustics",
     "celestial",
     "cellular",
     "chromaticAberration",
@@ -54,6 +56,7 @@ test("registry exports all 36 required nodes with complete metadata", () => {
     "displace",
     "dissolve",
     "dither",
+    "extrude2d",
     "fractalNoise",
     "glow",
     "godRays",
@@ -61,11 +64,14 @@ test("registry exports all 36 required nodes with complete metadata", () => {
     "levels",
     "mask",
     "noise",
+    "normalLight",
     "outline",
     "paletteCycle",
     "paletteMap",
     "particles",
+    "pixelClean",
     "png",
+    "polar",
     "posterize",
     "reflect",
     "ridge",
@@ -73,6 +79,7 @@ test("registry exports all 36 required nodes with complete metadata", () => {
     "ring",
     "ripples",
     "sky",
+    "smear",
     "sparkle",
     "stroke",
     "transform",

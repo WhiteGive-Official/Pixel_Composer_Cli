@@ -151,6 +151,20 @@ export const PRESET_CATALOG: readonly PresetMeta[] = Object.freeze([
     summary: "Crisp starry alpine fjord night with scanline-striped cobalt sky, dotted cross stars, stepped-halo crescent moon, snow-capped peaks, dark pine shoreline, and glassy fjord reflection.",
     tags: ["landscape", "scenery", "night", "fjord", "moon", "crescent", "stars", "snow", "alpine", "pine", "lake", "reflection", "painterly", "fullframe", "loop", "风景", "风景画", "星夜", "峡湾", "弯月", "雪山", "星空", "倒影", "手绘", "循环"],
   },
+  {
+    name: "arcane_vortex",
+    path: "presets/arcane_vortex.json",
+    loop: true,
+    summary: "Transparent looping arcane vortex sigil combining gradient-warped caustics wrapped through polar spiral coordinates, concentric glyph rings, and selective pixel outlining.",
+    tags: ["arcane", "vortex", "magic", "polar", "caustics", "spiral", "sigil", "sprite", "transparent", "loop", "奥术", "漩涡", "魔法阵", "极坐标", "焦散", "透明", "循环"],
+  },
+  {
+    name: "rune_relic",
+    path: "presets/rune_relic.json",
+    loop: true,
+    summary: "Floating faux-3D pixel rune relic using CleanEdge rotation, sine-driven levitation, posterized 2D normal lighting, 2D pixel extrusion, selective outline, and wiggling motes.",
+    tags: ["rune", "relic", "extrude", "3d", "normallight", "cleanedge", "magic", "item", "sprite", "transparent", "loop", "符文", "遗物", "伪3D", "挤出", "法线光照", "悬浮", "透明", "循环"],
+  },
 ]);
 
 export function listPresets(): readonly PresetMeta[] {

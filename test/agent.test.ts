@@ -16,7 +16,9 @@ function runCli(args: readonly string[]) {
 
 const ALL_NODE_TYPES = [
   "blend",
+  "blobify",
   "bloom",
+  "caustics",
   "celestial",
   "cellular",
   "chromaticAberration",
@@ -27,6 +29,7 @@ const ALL_NODE_TYPES = [
   "displace",
   "dissolve",
   "dither",
+  "extrude2d",
   "fractalNoise",
   "glow",
   "godRays",
@@ -34,11 +37,14 @@ const ALL_NODE_TYPES = [
   "levels",
   "mask",
   "noise",
+  "normalLight",
   "outline",
   "paletteCycle",
   "paletteMap",
   "particles",
+  "pixelClean",
   "png",
+  "polar",
   "posterize",
   "reflect",
   "ridge",
@@ -46,6 +52,7 @@ const ALL_NODE_TYPES = [
   "ring",
   "ripples",
   "sky",
+  "smear",
   "sparkle",
   "stroke",
   "transform",
@@ -53,7 +60,7 @@ const ALL_NODE_TYPES = [
   "vignette",
 ];
 
-test("list returns effects, all 36 registered nodes, and 20 presets as single JSON", () => {
+test("list returns effects, all 43 registered nodes, and 22 presets as single JSON", () => {
   const res = runCli(["list"]);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stderr, "");
@@ -73,6 +80,7 @@ test("list returns effects, all 36 registered nodes, and 20 presets as single JS
     payload.presets.map((p) => p.name).sort(),
     [
       "alpine_lake",
+      "arcane_vortex",
       "aurora",
       "cloudscape",
       "explosion",
@@ -86,6 +94,7 @@ test("list returns effects, all 36 registered nodes, and 20 presets as single JS
       "pastel_dusk_lake",
       "portal",
       "rain",
+      "rune_relic",
       "shield",
       "slash",
       "smoke",

@@ -9,9 +9,75 @@ import {
 } from "./types.ts";
 import type { NodeSpec, PaletteRgb } from "./types.ts";
 
+const OUTLINE_DIRECTIONS = [
+  "all",
+  "top",
+  "bottom",
+  "left",
+  "right",
+  "noBottom",
+  "topLeft",
+  "bottomRight",
+] as const;
+
+export type OutlineDirection = (typeof OUTLINE_DIRECTIONS)[number];
+
+export function outlineDirectionToCode(dir: string | undefined): number {
+  switch (dir) {
+    case "top":
+      return 1;
+    case "bottom":
+      return 2;
+    case "left":
+      return 3;
+    case "right":
+      return 4;
+    case "noBottom":
+      return 5;
+    case "topLeft":
+      return 6;
+    case "bottomRight":
+      return 7;
+    default:
+      return 0;
+  }
+}
+
+function isOutlineDirectionAllowed(
+  dx: number,
+  dy: number,
+  inside: boolean,
+  dirCode: number,
+): boolean {
+  if (dirCode === 0) return true;
+  const nx = inside ? dx : -dx;
+  const ny = inside ? dy : -dy;
+  const absNx = nx < 0 ? -nx : nx;
+  const absNy = ny < 0 ? -ny : ny;
+  switch (dirCode) {
+    case 1: // top
+      return ny < 0 && absNy >= absNx;
+    case 2: // bottom
+      return ny > 0 && absNy >= absNx;
+    case 3: // left
+      return nx < 0 && absNx >= absNy;
+    case 4: // right
+      return nx > 0 && absNx >= absNy;
+    case 5: // noBottom
+      return !(ny > 0 && absNy > absNx);
+    case 6: // topLeft
+      return nx <= 0 && ny <= 0;
+    case 7: // bottomRight
+      return nx >= 0 && ny >= 0;
+    default:
+      return true;
+  }
+}
+
 export const outlineNode: NodeSpec = {
   type: "outline",
-  summary: "Draw a crisp pixel outline around the foreground silhouette.",
+  summary:
+    "Draw a crisp exterior or interior pixel outline with optional selective neighbor tinting (sel-out), directional compass filtering, and offset ring gap.",
   inputs: [{ name: "image", description: "Source RGBA8 image." }],
   params: [
     {
@@ -23,6 +89,46 @@ export const outlineNode: NodeSpec = {
       unit: "px",
       animatable: false,
       description: "Outline thickness in pixels.",
+    },
+    {
+      name: "offset",
+      type: "integer",
+      default: 0,
+      min: 0,
+      max: 6,
+      unit: "px",
+      animatable: false,
+      description: "Gap distance in pixels before the outline band begins (0 = flush against silhouette).",
+    },
+    {
+      name: "side",
+      type: "enum",
+      default: "outside",
+      values: ["outside", "inside"],
+      unit: "none",
+      animatable: false,
+      description: "Draw outline outside the silhouette or inset inside foreground pixels.",
+    },
+    {
+      name: "direction",
+      type: "enum",
+      default: "all",
+      values: [...OUTLINE_DIRECTIONS],
+      unit: "none",
+      animatable: false,
+      description:
+        "Directional compass filter (e.g. noBottom for grounded sprites, top/topLeft for inner pixel rim highlights, bottomRight for drop-outlines).",
+    },
+    {
+      name: "selective",
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description:
+        "Selective outlining (sel-out) mix: 0 uses uniform brightness; >0 tints outline toward the nearest foreground pixel's RGB.",
     },
     {
       name: "brightness",
@@ -63,43 +169,108 @@ export const outlineNode: NodeSpec = {
       animatable: false,
       description: "Neighborhood metric: 4-way (Manhattan) or 8-way (Chebyshev).",
     },
+    {
+      name: "outlineOnly",
+      type: "boolean",
+      default: false,
+      unit: "none",
+      animatable: false,
+      description: "When true, outputs only the generated outline pixels on a transparent canvas.",
+    },
   ],
   run(inputs, params, ctx) {
     const src = inputs.image!;
-    const out = new Uint8Array(src);
-    const width = params.width as number;
+    const { width: w, height: h } = getContextDims(ctx);
+    const radius = params.width as number;
+    const offset = (params.offset as number | undefined) ?? 0;
+    const inside = params.side === "inside";
+    const dirCode = outlineDirectionToCode(params.direction as string | undefined);
+    const sel256 = Math.round(clamp01((params.selective as number | undefined) ?? 0) * 256);
     const lum = unitToByte(params.brightness as number);
     const alphaByte = unitToByte(params.alpha as number);
     const threshByte = Math.max(1, Math.round((params.threshold as number) * 255));
     const useEight = params.mode === "eight";
-    const { width: w, height: h } = getContextDims(ctx);
+    const outlineOnly = params.outlineOnly === true;
+
+    const out = outlineOnly ? createEmptyImage(w, h) : new Uint8Array(src);
+    if (alphaByte === 0) {
+      return out;
+    }
+
+    const maxR = offset + radius;
 
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const o = (y * w + x) * 4;
-        if (src[o + 3]! >= threshByte) continue;
+        const a0 = src[o + 3]!;
+        if (!inside && a0 >= threshByte) continue;
+        if (inside && a0 < threshByte) continue;
 
-        let hit = false;
-        for (let dy = -width; dy <= width && !hit; dy++) {
+        let bestMetric = 999999;
+        let bestEuclid = 999999;
+        let nearR = src[o]!;
+        let nearG = src[o + 1]!;
+        let nearB = src[o + 2]!;
+
+        for (let dy = -maxR; dy <= maxR; dy++) {
+          const absDy = dy < 0 ? -dy : dy;
           const ny = y + dy;
-          if (ny < 0 || ny >= h) continue;
-          for (let dx = -width; dx <= width; dx++) {
+          for (let dx = -maxR; dx <= maxR; dx++) {
             if (dx === 0 && dy === 0) continue;
-            if (!useEight && Math.abs(dx) + Math.abs(dy) > width) continue;
+            const absDx = dx < 0 ? -dx : dx;
+            const metric = useEight ? (absDx > absDy ? absDx : absDy) : absDx + absDy;
+            if (metric > maxR) continue;
+            if (!isOutlineDirectionAllowed(dx, dy, inside, dirCode)) continue;
+
             const nx = x + dx;
-            if (nx < 0 || nx >= w) continue;
-            if (src[(ny * w + nx) * 4 + 3]! >= threshByte) {
-              hit = true;
-              break;
+            if (!inside) {
+              if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+              const no = (ny * w + nx) * 4;
+              if (src[no + 3]! < threshByte) continue;
+              const euclid = dx * dx + dy * dy;
+              if (metric < bestMetric || (metric === bestMetric && euclid < bestEuclid)) {
+                bestMetric = metric;
+                bestEuclid = euclid;
+                nearR = src[no]!;
+                nearG = src[no + 1]!;
+                nearB = src[no + 2]!;
+              }
+            } else {
+              const isBg =
+                nx < 0 || nx >= w || ny < 0 || ny >= h
+                  ? true
+                  : src[(ny * w + nx) * 4 + 3]! < threshByte;
+              if (!isBg) continue;
+              const euclid = dx * dx + dy * dy;
+              if (metric < bestMetric || (metric === bestMetric && euclid < bestEuclid)) {
+                bestMetric = metric;
+                bestEuclid = euclid;
+              }
             }
           }
         }
 
-        if (hit && alphaByte > 0) {
-          out[o] = lum;
-          out[o + 1] = lum;
-          out[o + 2] = lum;
-          out[o + 3] = alphaByte;
+        if (bestMetric > offset && bestMetric <= maxR) {
+          const outR = (nearR * sel256 + lum * (256 - sel256) + 128) >> 8;
+          const outG = (nearG * sel256 + lum * (256 - sel256) + 128) >> 8;
+          const outB = (nearB * sel256 + lum * (256 - sel256) + 128) >> 8;
+
+          if (inside && !outlineOnly) {
+            out[o] = ((outR * alphaByte + src[o]! * (255 - alphaByte) + 127) / 255) | 0;
+            out[o + 1] = ((outG * alphaByte + src[o + 1]! * (255 - alphaByte) + 127) / 255) | 0;
+            out[o + 2] = ((outB * alphaByte + src[o + 2]! * (255 - alphaByte) + 127) / 255) | 0;
+            out[o + 3] = a0;
+          } else if (inside && outlineOnly) {
+            out[o] = outR;
+            out[o + 1] = outG;
+            out[o + 2] = outB;
+            out[o + 3] = ((a0 * alphaByte + 127) / 255) | 0;
+          } else {
+            out[o] = outR;
+            out[o + 1] = outG;
+            out[o + 2] = outB;
+            out[o + 3] = alphaByte;
+          }
         }
       }
     }
@@ -560,6 +731,139 @@ export const maskNode: NodeSpec = {
       out[i + 1] = src[i + 1]!;
       out[i + 2] = src[i + 2]!;
       out[i + 3] = newA;
+    }
+
+    return out;
+  },
+};
+
+export const blobifyNode: NodeSpec = {
+  type: "blobify",
+  summary:
+    "Coalesce scattered particles, droplets, or noisy shapes into organic pixel-art liquid/slime/flame metaball silhouettes using separable smoothing and alpha thresholding.",
+  inputs: [{ name: "image", description: "Source RGBA8 image." }],
+  params: [
+    {
+      name: "radius",
+      type: "integer",
+      default: 3,
+      min: 1,
+      max: 16,
+      unit: "px",
+      animatable: false,
+      description: "Metaball fusion kernel radius in pixels.",
+    },
+    {
+      name: "threshold",
+      type: "number",
+      default: 0.35,
+      min: 0.05,
+      max: 0.95,
+      unit: "factor",
+      animatable: true,
+      description: "Smoothed alpha cutoff determining where nearby shapes fuse into one blob.",
+    },
+    {
+      name: "feather",
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 0.5,
+      unit: "factor",
+      animatable: true,
+      description: "0 produces a crisp 1-bit pixel metaball silhouette; >0 softens the fused edge.",
+    },
+  ],
+  run(inputs, params, ctx) {
+    const src = inputs.image!;
+    const { width, height } = getContextDims(ctx);
+    const radius = params.radius as number;
+    const threshold = params.threshold as number;
+    const feather = params.feather as number;
+
+    const pixelCount = width * height;
+    const weights = new Float32Array(radius + 1);
+    let wSum = 1;
+    weights[0] = 1;
+    const sigma = Math.max(0.75, radius * 0.52);
+    const inv2SigSq = 1 / (2 * sigma * sigma);
+    for (let k = 1; k <= radius; k++) {
+      const w = Math.exp(-(k * k) * inv2SigSq);
+      weights[k] = w;
+      wSum += 2 * w;
+    }
+    for (let k = 0; k <= radius; k++) {
+      weights[k] = weights[k]! / wSum;
+    }
+
+    // Separable horizontal pass in premultiplied RGBA
+    const horiz = new Float32Array(pixelCount * 4);
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        let pr = 0;
+        let pg = 0;
+        let pb = 0;
+        let pa = 0;
+        for (let k = -radius; k <= radius; k++) {
+          const wk = weights[k < 0 ? -k : k]!;
+          const sx = x + k;
+          if (sx < 0 || sx >= width) continue;
+          const so = (rowOff + sx) * 4;
+          const a = src[so + 3]! / 255;
+          if (a === 0) continue;
+          pr += (src[so]! / 255) * a * wk;
+          pg += (src[so + 1]! / 255) * a * wk;
+          pb += (src[so + 2]! / 255) * a * wk;
+          pa += a * wk;
+        }
+        const ho = (rowOff + x) * 4;
+        horiz[ho] = pr;
+        horiz[ho + 1] = pg;
+        horiz[ho + 2] = pb;
+        horiz[ho + 3] = pa;
+      }
+    }
+
+    // Separable vertical pass + metaball threshold
+    const out = createEmptyImage(width, height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        let pr = 0;
+        let pg = 0;
+        let pb = 0;
+        let pa = 0;
+        for (let k = -radius; k <= radius; k++) {
+          const wk = weights[k < 0 ? -k : k]!;
+          const sy = y + k;
+          if (sy < 0 || sy >= height) continue;
+          const ho = (sy * width + x) * 4;
+          pa += horiz[ho + 3]! * wk;
+          pr += horiz[ho]! * wk;
+          pg += horiz[ho + 1]! * wk;
+          pb += horiz[ho + 2]! * wk;
+        }
+
+        if (pa <= 1e-4) continue;
+        let outA = 0;
+        if (feather <= 0) {
+          if (pa < threshold) continue;
+          outA = 1;
+        } else {
+          const lo = Math.max(0.001, threshold - feather * 0.5);
+          const hi = Math.min(1, threshold + feather * 0.5);
+          if (pa < lo) continue;
+          const t = clamp01((pa - lo) / Math.max(1e-4, hi - lo));
+          outA = t * t * (3 - 2 * t);
+        }
+        if (outA <= 0.004) continue;
+
+        const o = (y * width + x) * 4;
+        out[o] = unitToByte(clamp01(pr / pa));
+        out[o + 1] = unitToByte(clamp01(pg / pa));
+        out[o + 2] = unitToByte(clamp01(pb / pa));
+        out[o + 3] = unitToByte(outA);
+      }
     }
 
     return out;

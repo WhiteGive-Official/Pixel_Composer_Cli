@@ -2,6 +2,7 @@ import {
   clamp01,
   createEmptyImage,
   getContextDims,
+  luminance,
   unitToByte,
 } from "./types.ts";
 import type { NodeSpec } from "./types.ts";
@@ -649,6 +650,313 @@ export const rimLightNode: NodeSpec = {
         const r = clamp01((src[o]! / 255) * darkMul + rimVal * (1 - (src[o]! / 255) * 0.55));
         const g = clamp01((src[o + 1]! / 255) * darkMul + rimVal * (1 - (src[o + 1]! / 255) * 0.55));
         const b = clamp01((src[o + 2]! / 255) * darkMul + rimVal * (1 - (src[o + 2]! / 255) * 0.65));
+        out[o] = unitToByte(r);
+        out[o + 1] = unitToByte(g);
+        out[o + 2] = unitToByte(b);
+        out[o + 3] = sa;
+      }
+    }
+
+    return out;
+  },
+};
+
+export const normalLightNode: NodeSpec = {
+  type: "normalLight",
+  summary:
+    "Derive 3D bevel and luminance-relief surface normals on a 2D pixel sprite and apply directional or point lighting with optional posterized pixel-art light banding.",
+  inputs: [{ name: "image", description: "Source RGBA8 sprite or relief image." }],
+  params: [
+    {
+      name: "lightMode",
+      type: "enum",
+      default: "directional",
+      values: ["directional", "point"],
+      unit: "none",
+      animatable: false,
+      description: "directional shines uniformly from angle/elevation; point shines from (lightX, lightY, lightZ).",
+    },
+    {
+      name: "angle",
+      type: "number",
+      default: -135,
+      min: -360,
+      max: 360,
+      unit: "deg",
+      animatable: true,
+      description: "Azimuthal direction toward light source in degrees (-135 = upper-left).",
+    },
+    {
+      name: "elevation",
+      type: "number",
+      default: 42,
+      min: 5,
+      max: 85,
+      unit: "deg",
+      animatable: true,
+      description: "Light elevation angle above the 2D canvas plane in directional mode.",
+    },
+    {
+      name: "lightX",
+      type: "number",
+      default: 0.25,
+      min: -0.5,
+      max: 1.5,
+      unit: "norm",
+      animatable: true,
+      description: "Normalized point light X coordinate.",
+    },
+    {
+      name: "lightY",
+      type: "number",
+      default: 0.25,
+      min: -0.5,
+      max: 1.5,
+      unit: "norm",
+      animatable: true,
+      description: "Normalized point light Y coordinate.",
+    },
+    {
+      name: "lightZ",
+      type: "number",
+      default: 0.35,
+      min: 0.05,
+      max: 2,
+      unit: "norm",
+      animatable: true,
+      description: "Point light height above canvas as fraction of shorter canvas side.",
+    },
+    {
+      name: "bevelWidth",
+      type: "integer",
+      default: 6,
+      min: 1,
+      max: 32,
+      unit: "px",
+      animatable: false,
+      description: "Silhouette bevel ramp width in pixels derived from the exact interior distance field.",
+    },
+    {
+      name: "bevelProfile",
+      type: "enum",
+      default: "circular",
+      values: ["circular", "smooth", "linear"],
+      unit: "none",
+      animatable: false,
+      description: "Cross-section dome curve of the bevel heightmap (circular = round dome, smooth = S-curve, linear = faceted).",
+    },
+    {
+      name: "bumpStrength",
+      type: "number",
+      default: 0.5,
+      min: 0,
+      max: 3,
+      unit: "factor",
+      animatable: true,
+      description: "Micro-surface height relief strength derived from source pixel luminance.",
+    },
+    {
+      name: "ambient",
+      type: "number",
+      default: 0.36,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description: "Base ambient illumination level.",
+    },
+    {
+      name: "diffuse",
+      type: "number",
+      default: 0.85,
+      min: 0,
+      max: 2,
+      unit: "factor",
+      animatable: true,
+      description: "Lambertian diffuse shading strength.",
+    },
+    {
+      name: "specular",
+      type: "number",
+      default: 0.3,
+      min: 0,
+      max: 2,
+      unit: "factor",
+      animatable: true,
+      description: "Blinn-Phong specular highlight intensity.",
+    },
+    {
+      name: "shininess",
+      type: "number",
+      default: 16,
+      min: 2,
+      max: 64,
+      unit: "power",
+      animatable: false,
+      description: "Specular tightness exponent.",
+    },
+    {
+      name: "bands",
+      type: "integer",
+      default: 4,
+      min: 0,
+      max: 16,
+      unit: "bands",
+      animatable: false,
+      description:
+        "Posterized pixel-art light banding (0 or 1 = smooth continuous lighting; 2..16 = crisp stepped pixel light bands).",
+    },
+    {
+      name: "outputMode",
+      type: "enum",
+      default: "lit",
+      values: ["lit", "lightMask", "normalMap"],
+      unit: "none",
+      animatable: false,
+      description:
+        "lit modulates input RGB with banded diffuse + specular lighting; lightMask emits grayscale illumination; normalMap emits tangent-space RGB normals.",
+    },
+  ],
+  run(inputs, params, ctx) {
+    const src = inputs.image!;
+    const { width, height, shortSide } = getContextDims(ctx);
+    const out = createEmptyImage(width, height);
+
+    const lightMode = params.lightMode as string;
+    const azRad = (params.angle as number) * DEG_TO_RAD;
+    const elRad = (params.elevation as number) * DEG_TO_RAD;
+    const cosEl = Math.cos(elRad);
+    const dirLx = Math.cos(azRad) * cosEl;
+    const dirLy = Math.sin(azRad) * cosEl;
+    const dirLz = Math.sin(elRad);
+
+    const lightPx = (params.lightX as number) * Math.max(1, width - 1);
+    const lightPy = (params.lightY as number) * Math.max(1, height - 1);
+    const lightPz = (params.lightZ as number) * shortSide;
+
+    const bevelWidth = params.bevelWidth as number;
+    const bevelProfile = params.bevelProfile as string;
+    const bumpStrength = params.bumpStrength as number;
+    const ambient = params.ambient as number;
+    const diffuse = params.diffuse as number;
+    const specular = params.specular as number;
+    const shininess = params.shininess as number;
+    const bands = params.bands as number;
+    const outputMode = params.outputMode as string;
+
+    const pixelCount = width * height;
+    const solid = new Uint8Array(pixelCount);
+    for (let i = 0; i < pixelCount; i++) {
+      solid[i] = src[i * 4 + 3]! >= 16 ? 1 : 0;
+    }
+
+    const dist = computeInteriorDistanceField(solid, width, height);
+    const heightField = new Float32Array(pixelCount);
+    for (let i = 0; i < pixelCount; i++) {
+      if (solid[i] === 0) continue;
+      const t = clamp01(dist[i]! / Math.max(1, bevelWidth));
+      let hVal: number;
+      if (bevelProfile === "circular") {
+        const u = 1 - t;
+        hVal = Math.sqrt(Math.max(0, 1 - u * u));
+      } else if (bevelProfile === "smooth") {
+        hVal = smoothstep(t);
+      } else {
+        hVal = t;
+      }
+      const o = i * 4;
+      const lum = luminance(src[o]!, src[o + 1]!, src[o + 2]!);
+      heightField[i] = hVal * bevelWidth * 0.55 + lum * bumpStrength * 2.2;
+    }
+
+    const sampleH = (x: number, y: number): number => {
+      const cx = x < 0 ? 0 : x >= width ? width - 1 : x;
+      const cy = y < 0 ? 0 : y >= height ? height - 1 : y;
+      return heightField[cy * width + cx]!;
+    };
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x;
+        const o = idx * 4;
+        const sa = src[o + 3]!;
+        if (sa === 0 || solid[idx] === 0) continue;
+
+        const hL = sampleH(x - 1, y);
+        const hR = sampleH(x + 1, y);
+        const hU = sampleH(x, y - 1);
+        const hD = sampleH(x, y + 1);
+        const hTL = sampleH(x - 1, y - 1);
+        const hTR = sampleH(x + 1, y - 1);
+        const hBL = sampleH(x - 1, y + 1);
+        const hBR = sampleH(x + 1, y + 1);
+
+        const dHx = (hTR + 2 * hR + hBR - (hTL + 2 * hL + hBL)) * 0.25;
+        const dHy = (hBL + 2 * hD + hBR - (hTL + 2 * hU + hTR)) * 0.25;
+        let nx = -dHx;
+        let ny = -dHy;
+        let nz = 1;
+        const nLen = Math.hypot(nx, ny, nz);
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
+
+        if (outputMode === "normalMap") {
+          out[o] = unitToByte(0.5 + 0.5 * nx);
+          out[o + 1] = unitToByte(0.5 - 0.5 * ny);
+          out[o + 2] = unitToByte(0.5 + 0.5 * nz);
+          out[o + 3] = sa;
+          continue;
+        }
+
+        let lx = dirLx;
+        let ly = dirLy;
+        let lz = dirLz;
+        let atten = 1;
+        if (lightMode === "point") {
+          const dx = lightPx - x;
+          const dy = lightPy - y;
+          const dz = lightPz;
+          const d3 = Math.max(1e-4, Math.hypot(dx, dy, dz));
+          lx = dx / d3;
+          ly = dy / d3;
+          lz = dz / d3;
+          atten = clamp01(1 / (1 + (d3 / Math.max(8, shortSide * 0.85)) ** 2 * 0.65));
+        }
+
+        const ndotl = Math.max(0, nx * lx + ny * ly + nz * lz);
+        // Half-vector with view V = (0, 0, 1)
+        const hx = lx;
+        const hy = ly;
+        const hz = lz + 1;
+        const hLen = Math.max(1e-4, Math.hypot(hx, hy, hz));
+        const ndoth = Math.max(0, (nx * hx + ny * hy + nz * hz) / hLen);
+
+        let diffTerm = ndotl * diffuse * atten;
+        let specTerm = ndotl > 0 && specular > 0 ? Math.pow(ndoth, shininess) * specular * atten : 0;
+
+        if (bands >= 2) {
+          // Pixel Composer posterized light banding (ceil(v * bands) / bands)
+          diffTerm = Math.ceil(clamp01(diffTerm) * bands) / bands * Math.max(1, diffuse);
+          if (specTerm > 0) {
+            specTerm = Math.floor(clamp01(specTerm) * Math.max(2, Math.round(bands * 0.5)) + 0.45) /
+              Math.max(2, Math.round(bands * 0.5));
+          }
+        }
+
+        const totalLight = ambient + diffTerm;
+        if (outputMode === "lightMask") {
+          const m = unitToByte(clamp01(totalLight * 0.75 + specTerm * 0.5));
+          out[o] = m;
+          out[o + 1] = m;
+          out[o + 2] = m;
+          out[o + 3] = sa;
+          continue;
+        }
+
+        const r = clamp01((src[o]! / 255) * totalLight + specTerm * 0.65);
+        const g = clamp01((src[o + 1]! / 255) * totalLight + specTerm * 0.65);
+        const b = clamp01((src[o + 2]! / 255) * totalLight + specTerm * 0.65);
         out[o] = unitToByte(r);
         out[o + 1] = unitToByte(g);
         out[o + 2] = unitToByte(b);

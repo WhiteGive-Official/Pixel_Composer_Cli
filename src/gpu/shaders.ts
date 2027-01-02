@@ -183,20 +183,58 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 /**
  * Exact integer RGBA8 outline compute shader.
  *
- * Host computes lum, alphaByte, and threshByte identically to CPU src/nodes/effects.ts.
- * Pixels already >= threshByte or not hit (or when alphaByte == 0) preserve original RGBA.
+ * Host computes lum, alphaByte, threshByte, dirCode, and sel256 identically to CPU src/nodes/effects.ts.
+ * Supports outside/inside outlines, offset ring gaps, 8-sector compass directions, selective neighbor
+ * tinting (sel-out), and outlineOnly isolation with 100% byte-for-byte CPU parity.
  */
 export const OUTLINE_WGSL = /* wgsl */ `
 struct Params {
   width: u32,
   height: u32,
   radius: i32,
+  offset: i32,
   lum: u32,
   alphaByte: u32,
   threshByte: u32,
-  useEight: u32, // 0 = 4-way Manhattan, 1 = 8-way Chebyshev
-  _pad: u32,
+  useEight: u32,    // 0 = 4-way Manhattan, 1 = 8-way Chebyshev
+  inside: u32,      // 0 = outside, 1 = inside
+  dirCode: u32,     // 0=all, 1=top, 2=bottom, 3=left, 4=right, 5=noBottom, 6=topLeft, 7=bottomRight
+  sel256: u32,      // 0..256 selective neighbor RGB mix
+  outlineOnly: u32, // 0 = composite with source, 1 = isolated outline
 };
+
+fn isDirAllowed(dx: i32, dy: i32, inside: bool, dirCode: u32) -> bool {
+  if (dirCode == 0u) {
+    return true;
+  }
+  let nx = select(-dx, dx, inside);
+  let ny = select(-dy, dy, inside);
+  let absNx = select(-nx, nx, nx >= 0);
+  let absNy = select(-ny, ny, ny >= 0);
+
+  if (dirCode == 1u) {
+    return ny < 0 && absNy >= absNx;
+  }
+  if (dirCode == 2u) {
+    return ny > 0 && absNy >= absNx;
+  }
+  if (dirCode == 3u) {
+    return nx < 0 && absNx >= absNy;
+  }
+  if (dirCode == 4u) {
+    return nx > 0 && absNx >= absNy;
+  }
+  if (dirCode == 5u) {
+    return !(ny > 0 && absNy > absNx);
+  }
+  if (dirCode == 6u) {
+    return nx <= 0 && ny <= 0;
+  }
+  if (dirCode == 7u) {
+    return nx >= 0 && ny >= 0;
+  }
+  return true;
+}
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> src: array<u32>;
@@ -213,54 +251,110 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let h = i32(params.height);
   let idx = gid.y * params.width + gid.x;
   let pixel = src[idx];
-  let a = (pixel >> 24u) & 255u;
+  let r0 = pixel & 255u;
+  let g0 = (pixel >> 8u) & 255u;
+  let b0 = (pixel >> 16u) & 255u;
+  let a0 = (pixel >> 24u) & 255u;
 
-  if (a >= params.threshByte || params.alphaByte == 0u) {
-    dst[idx] = pixel;
+  let outlineOnly = params.outlineOnly == 1u;
+  let bgPixel = select(pixel, 0u, outlineOnly);
+
+  if (params.alphaByte == 0u) {
+    dst[idx] = bgPixel;
     return;
   }
 
-  let radius = params.radius;
-  let useEight = params.useEight == 1u;
+  let inside = params.inside == 1u;
   let thresh = params.threshByte;
-  var hit = false;
+  if ((!inside && a0 >= thresh) || (inside && a0 < thresh)) {
+    dst[idx] = bgPixel;
+    return;
+  }
 
-  for (var dy: i32 = -radius; dy <= radius; dy = dy + 1) {
-    let ny = y + dy;
-    if (ny < 0 || ny >= h) {
-      continue;
-    }
+  let maxR = params.offset + params.radius;
+  let useEight = params.useEight == 1u;
+  var bestMetric: i32 = 999999;
+  var bestEuclid: i32 = 999999;
+  var nearR: u32 = r0;
+  var nearG: u32 = g0;
+  var nearB: u32 = b0;
+
+  for (var dy: i32 = -maxR; dy <= maxR; dy = dy + 1) {
     let absDy = select(-dy, dy, dy >= 0);
-    for (var dx: i32 = -radius; dx <= radius; dx = dx + 1) {
+    let ny = y + dy;
+    for (var dx: i32 = -maxR; dx <= maxR; dx = dx + 1) {
       if (dx == 0 && dy == 0) {
         continue;
       }
-      if (!useEight) {
-        let absDx = select(-dx, dx, dx >= 0);
-        if (absDx + absDy > radius) {
-          continue;
-        }
-      }
-      let nx = x + dx;
-      if (nx < 0 || nx >= w) {
+      let absDx = select(-dx, dx, dx >= 0);
+      let cheb = select(absDy, absDx, absDx > absDy);
+      let metric = select(absDx + absDy, cheb, useEight);
+      if (metric > maxR) {
         continue;
       }
-      let na = (src[u32(ny * w + nx)] >> 24u) & 255u;
-      if (na >= thresh) {
-        hit = true;
-        break;
+      if (!isDirAllowed(dx, dy, inside, params.dirCode)) {
+        continue;
       }
-    }
-    if (hit) {
-      break;
+
+      let nx = x + dx;
+      if (!inside) {
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h) {
+          continue;
+        }
+        let np = src[u32(ny * w + nx)];
+        let na = (np >> 24u) & 255u;
+        if (na < thresh) {
+          continue;
+        }
+        let euclid = dx * dx + dy * dy;
+        if (metric < bestMetric || (metric == bestMetric && euclid < bestEuclid)) {
+          bestMetric = metric;
+          bestEuclid = euclid;
+          nearR = np & 255u;
+          nearG = (np >> 8u) & 255u;
+          nearB = (np >> 16u) & 255u;
+        }
+      } else {
+        var isBg = true;
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          let na = (src[u32(ny * w + nx)] >> 24u) & 255u;
+          isBg = na < thresh;
+        }
+        if (!isBg) {
+          continue;
+        }
+        let euclid = dx * dx + dy * dy;
+        if (metric < bestMetric || (metric == bestMetric && euclid < bestEuclid)) {
+          bestMetric = metric;
+          bestEuclid = euclid;
+        }
+      }
     }
   }
 
-  if (hit) {
+  if (bestMetric > params.offset && bestMetric <= maxR) {
+    let sel = params.sel256;
+    let invSel = 256u - sel;
     let lum = params.lum & 255u;
-    dst[idx] = lum | (lum << 8u) | (lum << 16u) | ((params.alphaByte & 255u) << 24u);
+    let outR = ((nearR * sel + lum * invSel + 128u) >> 8u) & 255u;
+    let outG = ((nearG * sel + lum * invSel + 128u) >> 8u) & 255u;
+    let outB = ((nearB * sel + lum * invSel + 128u) >> 8u) & 255u;
+    let alphaByte = params.alphaByte & 255u;
+
+    if (inside && !outlineOnly) {
+      let invA = 255u - alphaByte;
+      let cR = ((outR * alphaByte + r0 * invA + 127u) / 255u) & 255u;
+      let cG = ((outG * alphaByte + g0 * invA + 127u) / 255u) & 255u;
+      let cB = ((outB * alphaByte + b0 * invA + 127u) / 255u) & 255u;
+      dst[idx] = cR | (cG << 8u) | (cB << 16u) | (a0 << 24u);
+    } else if (inside && outlineOnly) {
+      let effA = ((a0 * alphaByte + 127u) / 255u) & 255u;
+      dst[idx] = outR | (outG << 8u) | (outB << 16u) | (effA << 24u);
+    } else {
+      dst[idx] = outR | (outG << 8u) | (outB << 16u) | (alphaByte << 24u);
+    }
   } else {
-    dst[idx] = pixel;
+    dst[idx] = bgPixel;
   }
 }
 `;

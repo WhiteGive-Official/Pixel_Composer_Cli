@@ -6,6 +6,8 @@ import type { Recipe } from "./recipe.ts";
 import { renderFrames } from "./render.ts";
 import type {
   WorkerAssetEntry,
+  WorkerFrameOutput,
+  WorkerPoolTaskMessage,
   WorkerRenderInput,
   WorkerRenderMessage,
 } from "./worker-render.ts";
@@ -66,6 +68,167 @@ export function partitionFrameIndices(
   return chunks;
 }
 
+export interface WorkerPool {
+  readonly maxWorkers: number;
+  readonly renderChunk: (
+    rawRecipe: Record<string, unknown>,
+    assets: ReadonlyMap<string, DecodedAsset>,
+    frameIndices: readonly number[],
+  ) => Promise<Array<{ readonly index: number; readonly data: Uint8Array }>>;
+  readonly close: () => Promise<void>;
+}
+
+interface PendingTask {
+  readonly id: number;
+  readonly payload: WorkerPoolTaskMessage;
+  readonly resolve: (frames: Array<{ readonly index: number; readonly data: Uint8Array }>) => void;
+  readonly reject: (err: Error) => void;
+}
+
+interface ManagedWorker {
+  readonly worker: Worker;
+  current: PendingTask | null;
+  dead: boolean;
+}
+
+/**
+ * Create a bounded reusable worker pool so multi-task batches and multi-chunk renders
+ * reuse warm TypeScript-compiled worker threads instead of paying cold startup per task.
+ */
+export function createWorkerPool(
+  size: number,
+  workerUrl: URL = WORKER_SCRIPT_URL,
+): WorkerPool {
+  const maxWorkers = validateWorkersOption(size);
+  const slots: ManagedWorker[] = [];
+  const queue: PendingTask[] = [];
+  let nextTaskId = 1;
+  let closed = false;
+
+  const dispatchNext = (): void => {
+    if (closed || queue.length === 0) return;
+
+    let idle = slots.find((s) => !s.dead && s.current === null);
+    if (!idle && slots.filter((s) => !s.dead).length < maxWorkers) {
+      idle = spawnSlot();
+    }
+    if (!idle) return;
+
+    const task = queue.shift()!;
+    idle.current = task;
+    try {
+      idle.worker.postMessage(task.payload);
+    } catch (err) {
+      idle.current = null;
+      task.reject(err instanceof Error ? err : new Error(String(err)));
+      dispatchNext();
+    }
+  };
+
+  const spawnSlot = (): ManagedWorker => {
+    const worker = new Worker(workerUrl, {
+      workerData: { persistent: true },
+    });
+    const slot: ManagedWorker = {
+      worker,
+      current: null,
+      dead: false,
+    };
+
+    worker.on("message", (msg: WorkerRenderMessage) => {
+      const active = slot.current;
+      if (!active) return;
+      if (msg && msg.id !== undefined && msg.id !== active.id) return;
+      slot.current = null;
+
+      if (msg && msg.ok === true && Array.isArray(msg.frames)) {
+        active.resolve([...(msg.frames as WorkerFrameOutput[])]);
+      } else {
+        const errText =
+          msg && msg.ok === false && typeof msg.error === "string"
+            ? msg.error
+            : "Worker returned malformed response";
+        active.reject(new Error(`Worker render failed: ${errText}`));
+      }
+      dispatchNext();
+    });
+
+    worker.on("error", (err) => {
+      slot.dead = true;
+      const idx = slots.indexOf(slot);
+      if (idx >= 0) slots.splice(idx, 1);
+      const active = slot.current;
+      slot.current = null;
+      if (active) {
+        active.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+      dispatchNext();
+    });
+
+    worker.on("exit", (code) => {
+      slot.dead = true;
+      const idx = slots.indexOf(slot);
+      if (idx >= 0) slots.splice(idx, 1);
+      const active = slot.current;
+      slot.current = null;
+      if (active) {
+        active.reject(
+          new Error(
+            `Worker exited prematurely with code ${code} before returning frames`,
+          ),
+        );
+      }
+      dispatchNext();
+    });
+
+    slots.push(slot);
+    return slot;
+  };
+
+  return {
+    maxWorkers,
+    renderChunk(rawRecipe, assets, frameIndices) {
+      if (closed) {
+        return Promise.reject(new Error("WorkerPool has already been closed"));
+      }
+      return new Promise((resolve, reject) => {
+        const id = nextTaskId++;
+        const payload: WorkerPoolTaskMessage = {
+          type: "render",
+          id,
+          rawRecipe: structuredClone(rawRecipe),
+          assets: serializeAssets(assets),
+          frameIndices: [...frameIndices],
+        };
+        queue.push({ id, payload, resolve, reject });
+        dispatchNext();
+      });
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      while (queue.length > 0) {
+        const pending = queue.shift()!;
+        pending.reject(new Error("WorkerPool closed before task started"));
+      }
+      const terminations = slots.splice(0, slots.length).map(async (slot) => {
+        slot.dead = true;
+        if (slot.current) {
+          const pending = slot.current;
+          slot.current = null;
+          pending.reject(new Error("WorkerPool closed while task was running"));
+        }
+        try {
+          await slot.worker.terminate();
+        } catch {
+          // Ignore worker termination error during teardown.
+        }
+      });
+      await Promise.all(terminations);
+    },
+  };
+}
+
 export function runChunkInWorker(
   rawRecipe: Record<string, unknown>,
   assets: ReadonlyMap<string, DecodedAsset>,
@@ -123,6 +286,7 @@ export async function renderFramesWithWorkers(
   recipe: Recipe,
   assets: ReadonlyMap<string, DecodedAsset>,
   requestedWorkers: number = 1,
+  pool?: WorkerPool,
 ): Promise<{ readonly frames: Uint8Array[]; readonly workersUsed: number }> {
   const workers = validateWorkersOption(requestedWorkers);
   const { width, height } = getRecipeDimensions(recipe);
@@ -149,9 +313,17 @@ export async function renderFramesWithWorkers(
   }
 
   const chunks = partitionFrameIndices(recipe.frames, effectiveWorkers);
-  const chunkResults = await Promise.all(
-    chunks.map((indices) => runChunkInWorker(rawRecipe, assets, indices)),
-  );
+  const ownedPool = pool ?? createWorkerPool(effectiveWorkers);
+  let chunkResults: Array<Array<{ readonly index: number; readonly data: Uint8Array }>>;
+  try {
+    chunkResults = await Promise.all(
+      chunks.map((indices) => ownedPool.renderChunk(rawRecipe, assets, indices)),
+    );
+  } finally {
+    if (!pool) {
+      await ownedPool.close();
+    }
+  }
 
   const ordered = new Array<Uint8Array>(recipe.frames);
   for (const list of chunkResults) {

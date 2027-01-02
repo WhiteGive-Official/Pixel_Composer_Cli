@@ -1,7 +1,9 @@
+#!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
 import {
   analyzeRecipe,
+  applyRecipeOverrides,
   assertFileDoesNotClobberInputs,
   copyPresetToFile,
   describeNodeType,
@@ -23,8 +25,11 @@ import {
   validateRecipeValue,
   validateWorkersOption,
 } from "./engine.ts";
-import type { RenderBackend, VariantSpec } from "./engine.ts";
+import type { RecipeOverrides, RenderBackend, VariantSpec } from "./engine.ts";
 import type { EngineExportOptions, EngineTarget } from "./engine-export.ts";
+import { validateExportScale } from "./export.ts";
+import { getNodeSpec } from "./nodes/index.ts";
+import type { PaletteFileFormat } from "./palettes.ts";
 import { searchPresets } from "./presets.ts";
 import {
   analysisResponse,
@@ -41,7 +46,10 @@ import {
   validationResponse,
   variantsResponse,
 } from "./responses.ts";
-import { resolveSafeWritePath } from "./security.ts";
+import { PathBoundaryError, resolveSafeReadPath, resolveSafeWritePath } from "./security.ts";
+
+export const CLI_NAME = "pixelfx";
+export const CLI_VERSION = "0.2.0";
 
 class CliUsageError extends Error {
   constructor(message: string) {
@@ -66,6 +74,8 @@ const VALID_COMMANDS = [
   "analyze",
   "tune",
   "batch",
+  "help",
+  "version",
 ] as const;
 
 function writeJson(payload: unknown): void {
@@ -76,9 +86,17 @@ function parseFlags(
   argv: readonly string[],
   valueFlags: ReadonlySet<string>,
   boolFlags: ReadonlySet<string>,
-): { positionals: string[]; values: Map<string, string>; bools: Set<string>; compact: boolean } {
+  multiFlags: ReadonlySet<string> = new Set(),
+): {
+  positionals: string[];
+  values: Map<string, string>;
+  multiValues: Map<string, string[]>;
+  bools: Set<string>;
+  compact: boolean;
+} {
   const positionals: string[] = [];
   const values = new Map<string, string>();
+  const multiValues = new Map<string, string[]>();
   const bools = new Set<string>();
 
   for (let i = 0; i < argv.length; i++) {
@@ -105,23 +123,31 @@ function parseFlags(
         bools.add(name);
         continue;
       }
-      if (!valueFlags.has(name)) {
+      const isMulti = multiFlags.has(name);
+      if (!valueFlags.has(name) && !isMulti) {
         throw new CliUsageError(`Unknown option "--${name}"`);
       }
-      if (values.has(name)) {
+      if (!isMulti && values.has(name)) {
         throw new CliUsageError(`Duplicate --${name} option`);
       }
+      let val: string;
       if (eq >= 0) {
-        const val = arg.slice(eq + 1);
+        val = arg.slice(eq + 1);
         if (!val) throw new CliUsageError(`Missing value after --${name}=`);
-        values.set(name, val);
       } else {
         const next = argv[i + 1];
         if (!next || (next.startsWith("-") && !/^-\d/.test(next))) {
           throw new CliUsageError(`Missing value after --${name}`);
         }
-        values.set(name, next);
+        val = next;
         i++;
+      }
+      if (isMulti) {
+        const list = multiValues.get(name) ?? [];
+        list.push(val);
+        multiValues.set(name, list);
+      } else {
+        values.set(name, val);
       }
       continue;
     }
@@ -131,7 +157,7 @@ function parseFlags(
     positionals.push(arg);
   }
 
-  return { positionals, values, bools, compact: bools.has("compact") };
+  return { positionals, values, multiValues, bools, compact: bools.has("compact") };
 }
 
 function parseBoolOption(val: string | undefined, name: string): boolean | undefined {
@@ -141,18 +167,147 @@ function parseBoolOption(val: string | undefined, name: string): boolean | undef
   throw new CliUsageError(`Invalid --${name} value "${val}" (expected true or false)`);
 }
 
+function loadSafeJsonFile(filePath: string, label: string): {
+  readonly resolvedPath: string;
+  readonly realPath: string;
+  readonly json: unknown;
+} {
+  let resolvedPath: string;
+  try {
+    resolvedPath = resolveSafeReadPath(filePath, process.cwd());
+  } catch (err) {
+    const detail = err instanceof PathBoundaryError ? err.message : String(err);
+    throw new Error(`Failed to resolve ${label} file "${filePath}": ${detail}`);
+  }
+  const realPath = fs.existsSync(resolvedPath)
+    ? fs.realpathSync(resolvedPath)
+    : resolvedPath;
+  let text: string;
+  try {
+    text = fs.readFileSync(realPath, "utf8");
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to read ${label} file "${filePath}": ${detail}`);
+  }
+  try {
+    return { resolvedPath, realPath, json: JSON.parse(text) as unknown };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to parse ${label} JSON "${filePath}": ${detail}`);
+  }
+}
+
+function buildInlineOverrides(
+  rawRecipe: Record<string, unknown>,
+  seed: number | undefined,
+  setSpecs: readonly string[] | undefined,
+): RecipeOverrides | undefined {
+  const hasSeed = seed !== undefined;
+  const hasSets = setSpecs !== undefined && setSpecs.length > 0;
+  if (!hasSeed && !hasSets) return undefined;
+
+  const nodeParams: Record<string, Record<string, unknown>> = {};
+  if (hasSets) {
+    const nodesList = Array.isArray(rawRecipe.nodes)
+      ? (rawRecipe.nodes as Array<Record<string, unknown>>)
+      : [];
+    const nodeTypeMap = new Map<string, string>();
+    for (const n of nodesList) {
+      if (typeof n.id === "string" && typeof n.type === "string") {
+        nodeTypeMap.set(n.id, n.type);
+      }
+    }
+
+    for (const expr of setSpecs!) {
+      const eqIdx = expr.indexOf("=");
+      const dotIdx = expr.indexOf(".");
+      if (dotIdx <= 0 || eqIdx <= dotIdx + 1 || eqIdx === expr.length - 1) {
+        throw new CliUsageError(
+          `Invalid --set expression "${expr}" (expected "<nodeId>.<param>=<value>")`,
+        );
+      }
+      const nodeId = expr.slice(0, dotIdx).trim();
+      const paramName = expr.slice(dotIdx + 1, eqIdx).trim();
+      const rawVal = expr.slice(eqIdx + 1).trim();
+      if (!nodeId || !paramName || rawVal === "") {
+        throw new CliUsageError(
+          `Invalid --set expression "${expr}" (expected "<nodeId>.<param>=<value>")`,
+        );
+      }
+
+      const nodeType = nodeTypeMap.get(nodeId);
+      const spec = nodeType ? getNodeSpec(nodeType) : undefined;
+      const paramSpec = spec?.params.find((p) => p.name === paramName);
+
+      let parsedVal: unknown = rawVal;
+      if (paramSpec) {
+        if (paramSpec.type === "number" || paramSpec.type === "integer") {
+          const num = Number(rawVal);
+          if (!Number.isFinite(num)) {
+            throw new CliUsageError(
+              `Invalid numeric value "${rawVal}" in --set ${nodeId}.${paramName}`,
+            );
+          }
+          parsedVal = num;
+        } else if (paramSpec.type === "boolean") {
+          if (rawVal === "true") parsedVal = true;
+          else if (rawVal === "false") parsedVal = false;
+          else {
+            throw new CliUsageError(
+              `Invalid boolean value "${rawVal}" in --set ${nodeId}.${paramName} (expected true or false)`,
+            );
+          }
+        }
+      } else if (rawVal === "true") {
+        parsedVal = true;
+      } else if (rawVal === "false") {
+        parsedVal = false;
+      } else if (/^-?\d+(?:\.\d+)?$/.test(rawVal)) {
+        parsedVal = Number(rawVal);
+      }
+
+      const bucket = nodeParams[nodeId] ?? {};
+      bucket[paramName] = parsedVal;
+      nodeParams[nodeId] = bucket;
+    }
+  }
+
+  return {
+    ...(hasSeed ? { seed } : {}),
+    ...(hasSets ? { nodeParams } : {}),
+  };
+}
+
 function parseRenderArgs(argv: readonly string[]): {
   readonly recipePath: string;
   readonly outDir: string;
   readonly compact: boolean;
   readonly workers?: number;
   readonly backend?: RenderBackend;
+  readonly scale?: number;
+  readonly trim?: boolean;
+  readonly seed?: number;
+  readonly setSpecs?: readonly string[];
   readonly engineExport?: EngineExportOptions;
 } {
-  const { positionals, values, compact } = parseFlags(
+  const { positionals, values, multiValues, bools, compact } = parseFlags(
     argv,
-    new Set(["out", "workers", "backend", "engines", "atlas-cols", "atlas-padding", "pivot", "loop", "anim-name", "ppu"]),
-    new Set(),
+    new Set([
+      "out",
+      "workers",
+      "backend",
+      "scale",
+      "seed",
+      "engines",
+      "atlas-cols",
+      "atlas-padding",
+      "pivot",
+      "loop",
+      "anim-name",
+      "ppu",
+    ]),
+    new Set(["trim", "atlas-extrude"]),
+    new Set(["set"]),
   );
   if (positionals.length > 1) {
     throw new CliUsageError(`Unexpected positional argument "${positionals[1]}"`);
@@ -174,6 +329,13 @@ function parseRenderArgs(argv: readonly string[]): {
   const workers = workersRaw !== undefined ? validateWorkersOption(workersRaw) : undefined;
   const backendRaw = values.get("backend");
   const backend = backendRaw !== undefined ? validateBackendOption(backendRaw) : undefined;
+  const scaleRaw = parseOptionalIntFlag(values.get("scale"), "scale");
+  const scale = scaleRaw !== undefined ? validateExportScale(scaleRaw) : undefined;
+  const trim = bools.has("trim") ? true : undefined;
+  const seed = parseOptionalIntFlag(values.get("seed"), "seed");
+  const setSpecs = multiValues.get("set");
+  const atlasExtrude = bools.has("atlas-extrude");
+
   const enginesRaw = values.get("engines");
   const hasEngineExtras =
     values.has("atlas-cols") ||
@@ -181,10 +343,11 @@ function parseRenderArgs(argv: readonly string[]): {
     values.has("pivot") ||
     values.has("loop") ||
     values.has("anim-name") ||
-    values.has("ppu");
+    values.has("ppu") ||
+    atlasExtrude;
   if (!enginesRaw && hasEngineExtras) {
     throw new CliUsageError(
-      "Atlas/engine flags (--atlas-cols, --atlas-padding, --pivot, --loop, --anim-name, --ppu) require --engines godot4|unity6|godot4,unity6",
+      "Atlas/engine flags (--atlas-cols, --atlas-padding, --atlas-extrude, --pivot, --loop, --anim-name, --ppu) require --engines godot4|unity6|godot4,unity6",
     );
   }
   if (!enginesRaw) {
@@ -194,6 +357,10 @@ function parseRenderArgs(argv: readonly string[]): {
       compact,
       ...(workers !== undefined ? { workers } : {}),
       ...(backend !== undefined ? { backend } : {}),
+      ...(scale !== undefined ? { scale } : {}),
+      ...(trim !== undefined ? { trim } : {}),
+      ...(seed !== undefined ? { seed } : {}),
+      ...(setSpecs !== undefined ? { setSpecs } : {}),
     };
   }
 
@@ -223,16 +390,39 @@ function parseRenderArgs(argv: readonly string[]): {
     compact,
     ...(workers !== undefined ? { workers } : {}),
     ...(backend !== undefined ? { backend } : {}),
+    ...(scale !== undefined ? { scale } : {}),
+    ...(trim !== undefined ? { trim } : {}),
+    ...(seed !== undefined ? { seed } : {}),
+    ...(setSpecs !== undefined ? { setSpecs } : {}),
     engineExport: {
       targets,
       ...(colsRaw !== undefined ? { columns: Number(colsRaw) } : {}),
       ...(padRaw !== undefined ? { padding: Number(padRaw) } : {}),
+      ...(atlasExtrude ? { extrude: true } : {}),
       ...(pivot !== undefined ? { pivot } : {}),
       ...(loopRaw !== undefined ? { loop: loopRaw } : {}),
       ...(animName !== undefined ? { animationName: animName } : {}),
       ...(ppuRaw !== undefined ? { pixelsPerUnit: Number(ppuRaw) } : {}),
     },
   };
+}
+
+function handleHelp(): void {
+  writeJson({
+    ok: true,
+    name: CLI_NAME,
+    version: CLI_VERSION,
+    commands: [...VALID_COMMANDS],
+    usage: "node src/cli.ts <command> [options] [--compact]",
+  });
+}
+
+function handleVersion(): void {
+  writeJson({
+    ok: true,
+    name: CLI_NAME,
+    version: CLI_VERSION,
+  });
 }
 
 function handleList(argv: readonly string[]): void {
@@ -328,16 +518,23 @@ function handlePaletteImport(argv: readonly string[]): void {
   const filePath = positionals[0];
   if (!filePath || positionals.length !== 1) {
     throw new CliUsageError(
-      "Usage: node src/cli.ts palette-import <file.hex|file.gpl> [--format hex|gpl] [--max-colors 2..256] [--out <palette.json>] [--overwrite]",
+      "Usage: node src/cli.ts palette-import <file.hex|file.gpl|file.pal|file.json> [--format hex|gpl|pal|json] [--max-colors 2..256] [--out <palette.json>] [--overwrite]",
     );
   }
   const rawFmt = values.get("format");
-  if (rawFmt !== undefined && rawFmt !== "hex" && rawFmt !== "gpl") {
-    throw new CliUsageError(`Invalid --format "${rawFmt}" (expected hex or gpl)`);
+  if (
+    rawFmt !== undefined &&
+    rawFmt !== "hex" &&
+    rawFmt !== "gpl" &&
+    rawFmt !== "pal" &&
+    rawFmt !== "json"
+  ) {
+    throw new CliUsageError(`Invalid --format "${rawFmt}" (expected hex, gpl, pal, or json)`);
   }
+  const fmt = rawFmt as PaletteFileFormat | undefined;
   const maxColors = parseOptionalIntFlag(values.get("max-colors"), "max-colors");
   const result = importPaletteFile(filePath, process.cwd(), {
-    ...(rawFmt !== undefined ? { format: rawFmt } : {}),
+    ...(fmt !== undefined ? { format: fmt } : {}),
     ...(maxColors !== undefined ? { maxColors } : {}),
   });
   const outPath = values.get("out");
@@ -403,10 +600,21 @@ function handleValidate(argv: readonly string[]): void {
 async function handleRender(argv: readonly string[]): Promise<void> {
   const args = parseRenderArgs(argv);
   const loaded = loadRawRecipeFile(args.recipePath, process.cwd());
-  const validated = validateRecipeValue(loaded.raw, args.recipePath, loaded.recipeDir);
+  const inlineOverrides = buildInlineOverrides(loaded.raw, args.seed, args.setSpecs);
+  const effectiveRaw = inlineOverrides
+    ? applyRecipeOverrides(loaded.raw, inlineOverrides)
+    : loaded.raw;
+  const validated = validateRecipeValue(effectiveRaw, args.recipePath, loaded.recipeDir);
+  const exportOptions =
+    args.scale !== undefined || args.trim !== undefined
+      ? {
+          ...(args.scale !== undefined ? { scale: args.scale } : {}),
+          ...(args.trim !== undefined ? { trim: args.trim } : {}),
+        }
+      : undefined;
   try {
     const exported = await renderValidatedToDirAsync(
-      loaded.raw,
+      effectiveRaw,
       validated.recipe,
       validated.assets,
       args.outDir,
@@ -416,6 +624,7 @@ async function handleRender(argv: readonly string[]): Promise<void> {
         allowOverwrite: true,
         ...(args.workers !== undefined ? { workers: args.workers } : {}),
         ...(args.backend !== undefined ? { backend: args.backend } : {}),
+        ...(exportOptions ? { exportOptions } : {}),
         ...(args.engineExport ? { engineExport: args.engineExport } : {}),
       },
     );
@@ -461,9 +670,7 @@ function handleVariants(argv: readonly string[]): void {
     );
   }
   const loaded = loadRawRecipeFile(recipePath, process.cwd());
-  const resolvedSpecPath = path.resolve(specPath);
-  const specText = fs.readFileSync(resolvedSpecPath, "utf8");
-  const specJson = JSON.parse(specText) as unknown;
+  const { realPath: realSpecPath, json: specJson } = loadSafeJsonFile(specPath, "variants spec");
   const list = Array.isArray(specJson)
     ? (specJson as VariantSpec[])
     : typeof specJson === "object" &&
@@ -475,9 +682,6 @@ function handleVariants(argv: readonly string[]): void {
     throw new Error('Variants spec JSON must be an array or an object with a "variants" array');
   }
   const validated = validateRecipeValue(loaded.raw, recipePath, loaded.recipeDir);
-  const realSpecPath = fs.existsSync(resolvedSpecPath)
-    ? fs.realpathSync(resolvedSpecPath)
-    : resolvedSpecPath;
   const variants = generateVariantsToDir(
     loaded.raw,
     list,
@@ -493,20 +697,26 @@ function handleVariants(argv: readonly string[]): void {
 }
 
 function handlePreview(argv: readonly string[]): void {
-  const { positionals, values, bools, compact } = parseFlags(
+  const { positionals, values, multiValues, bools, compact } = parseFlags(
     argv,
-    new Set(["out", "frames", "scale", "layout", "bg"]),
+    new Set(["out", "frames", "scale", "layout", "bg", "seed"]),
     new Set(["overwrite"]),
+    new Set(["set"]),
   );
   const recipePath = positionals[0];
   const outPath = values.get("out");
   if (!recipePath || !outPath || positionals.length !== 1) {
     throw new CliUsageError(
-      "Usage: node src/cli.ts preview <recipe.json> --out <preview.png> [--frames key|0,3,6] [--scale 1..8] [--layout sheet|single] [--bg dark|transparent] [--overwrite]",
+      "Usage: node src/cli.ts preview <recipe.json> --out <preview.png> [--frames key|0,3,6] [--scale 1..8] [--layout sheet|single] [--bg dark|transparent] [--seed <int>] [--set <node.param=val>] [--overwrite]",
     );
   }
   const loaded = loadRawRecipeFile(recipePath, process.cwd());
-  const validated = validateRecipeValue(loaded.raw, recipePath, loaded.recipeDir);
+  const seed = parseOptionalIntFlag(values.get("seed"), "seed");
+  const inlineOverrides = buildInlineOverrides(loaded.raw, seed, multiValues.get("set"));
+  const effectiveRaw = inlineOverrides
+    ? applyRecipeOverrides(loaded.raw, inlineOverrides)
+    : loaded.raw;
+  const validated = validateRecipeValue(effectiveRaw, recipePath, loaded.recipeDir);
   const scaleRaw = values.get("scale");
   const scale = scaleRaw !== undefined ? Number(scaleRaw) : 3;
   const layout = values.get("layout") as "sheet" | "single" | undefined;
@@ -619,12 +829,7 @@ async function handleBatch(argv: readonly string[]): Promise<void> {
   const workers = workersRaw !== undefined ? validateWorkersOption(workersRaw) : undefined;
   const backendRaw = values.get("backend");
   const backend = backendRaw !== undefined ? validateBackendOption(backendRaw) : undefined;
-  const resolvedManifestPath = path.resolve(manifestArg);
-  const realManifestPath = fs.existsSync(resolvedManifestPath)
-    ? fs.realpathSync(resolvedManifestPath)
-    : resolvedManifestPath;
-  const text = fs.readFileSync(realManifestPath, "utf8");
-  const raw = JSON.parse(text) as unknown;
+  const { realPath: realManifestPath, json: raw } = loadSafeJsonFile(manifestArg, "batch manifest");
   try {
     const report = await runBatchManifestAsync(raw, path.dirname(realManifestPath), {
       protectedFiles: [realManifestPath],
@@ -654,6 +859,15 @@ async function main(): Promise<void> {
   }
 
   const first = argv[0]!;
+  if (first === "help" || first === "--help" || first === "-h") {
+    handleHelp();
+    return;
+  }
+  if (first === "version" || first === "--version" || first === "-v") {
+    handleVersion();
+    return;
+  }
+
   switch (first) {
     case "list":
       handleList(argv.slice(1));

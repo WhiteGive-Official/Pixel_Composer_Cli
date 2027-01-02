@@ -315,10 +315,15 @@ export interface GpuSession {
     height: number,
     params: {
       readonly radius: number;
+      readonly offset?: number;
       readonly lum: number;
       readonly alphaByte: number;
       readonly threshByte: number;
       readonly useEight: 0 | 1;
+      readonly inside?: 0 | 1;
+      readonly dirCode?: number;
+      readonly sel256?: number;
+      readonly outlineOnly?: 0 | 1;
     },
     timer?: DispatchTimerAccumulator,
   ) => Promise<Uint8Array>;
@@ -713,11 +718,15 @@ export async function createGpuSession(
         width,
         height,
         params.radius,
+        params.offset ?? 0,
         params.lum,
         params.alphaByte,
         params.threshByte,
         params.useEight,
-        0,
+        params.inside ?? 0,
+        params.dirCode ?? 0,
+        params.sel256 ?? 0,
+        params.outlineOnly ?? 0,
       ]);
       return dispatchAndReadback("outline", width, height, srcRgba, uniforms, null, timer);
     },
