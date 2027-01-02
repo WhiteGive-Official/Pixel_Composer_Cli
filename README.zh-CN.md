@@ -178,6 +178,12 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`presets/shield.json`](presets/shield.json) | `graph` | 循环 | 透明前景能量护盾（`cellular` 网格、脉动边缘与高光） |
 | [`presets/heal_motes.json`](presets/heal_motes.json) | `graph` | 循环 | 透明侧视上浮治疗光点，含光晕与星芒闪烁 |
 | [`presets/hit_spark.json`](presets/hit_spark.json) | `graph` | 一次性 | 透明受击命中火花（十字斩光、八芒 `sparkle`、光环与爆裂碎屑） |
+| [`presets/sunbreak_clouds.json`](presets/sunbreak_clouds.json) | `graph` | 循环 | 超宽幅 `320×132` 青金破晓云海风景（云层遮挡 `godRays`、体积 `cumulus`、图形网点 `dither`、水面 `reflect`、`bloom` 与 `chromaticAberration`） |
+| [`presets/alpine_lake.json`](presets/alpine_lake.json) | `graph` | 循环 | 黄昏 `256×128` 高山湖泊风景（多层视差 `ridge` 山脉、`rimLight` 逆光棱边、山峰遮挡日落 `godRays`、`sky`、`cumulus`、湖面 `reflect` 与 `bloom`） |
+| [`presets/moonlit_coast.json`](presets/moonlit_coast.json) | `graph` | 循环 | 月夜 `256×128` 迷雾海岸风景（`sky`、`sparkle` 星空、云隙月光 `godRays`、`ridge` 海岸崖壁、`rimLight`、交叉排线 `dither` 与海面 `reflect`） |
+| [`presets/granite_valley.json`](presets/granite_valley.json) | `graph` | 循环 | 手绘风 `320×180` 日间花岗岩平顶台地峡谷（`mesa` 岩层、`floating` 金底浮云、秋林松树与岸石 `treeline`、`glassy` 镜面湖 `reflect`） |
+| [`presets/pastel_dusk_lake.json`](presets/pastel_dusk_lake.json) | `graph` | 循环 | 手绘风 `320×180` 粉紫暮色湖畔（阶梯日晕 `celestial`、斜向彩带 `ribbon` 云、`alpine` 远山、秋林 `treeline` 与 `glassy` 镜面湖） |
+| [`presets/starry_fjord.json`](presets/starry_fjord.json) | `graph` | 循环 | 手绘风 `320×180` 星夜雪山峡湾（横条纹 `stripes` 夜空、点状星芒 `sparkle`、阶梯弯月 `celestial`、雪线 `alpine` 群峰、松林 `treeline` 与 `glassy` 镜面倒影） |
 | [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | 一次性 | P0 蓝紫色魔法冲击波 |
 | [`examples/orb.json`](examples/orb.json) | `graph` | 循环 | P1 青绿色脉动能量球（体现分支复用） |
 | [`examples/comet.json`](examples/comet.json) | `graph` | 一次性 | P1 暖金色斜向拖尾彗星 |
@@ -205,18 +211,18 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
   - **其他图像节点**（包括 `png`、`ring`、`sparkle`、`levels` 等）：仅在显式配置节点 `palette` 时，对自身输出执行一次默认硬分层（`stepped`，`gamma = 1`，`alphaThreshold = 0`）亮度映射并保留透明度，不污染输入或共享分支；未指定时保持原输出颜色不变。
 - 旧版 `shockwave` 的四档强度按 `round(i * (N - 1) / 3)` 映射至动态色板，完整保留原四档造型。
 - `metadata.json`、CLI `validate`/`render` 与 MCP `pixelfx_validate`/`pixelfx_render` 在存在节点独立色板时同步输出 `nodePalettes`。`posterize` 保持独立的通道色阶量化语义。
-- **内置调色板库（共 10 套原创）**：`gameboy_moss`（4）、`amber_crt`（4）、`twilight_cga`（8）、`frost_fire`（8）、`ocean_caustics`（12）、`molten_lava`（12）、`cyber_neon`（12）、`forest_canopy`（8）、`sunset_dune`（8）、`rainbow_prism`（16）。支持通过 CLI（`palettes`、`palette-get`）与 MCP（`pixelfx_palettes`、`pixelfx_palette_get`）按中英文标签与色数发现和读取。
+- **内置调色板库（共 18 套原创）**：`gameboy_moss`（4）、`amber_crt`（4）、`twilight_cga`（8）、`frost_fire`（8）、`ocean_caustics`（12）、`molten_lava`（12）、`cyber_neon`（12）、`forest_canopy`（8）、`sunset_dune`（8）、`rainbow_prism`（16），以及 8 套风景专用色板：`emerald_sunbreak`（8）、`alpine_dusk`（8）、`misty_peaks`（8）、`golden_horizon`（8）、`pastel_sunset_lake`（8）、`granite_canyon_gold`（8）、`starry_fjord_night`（8）、`storm_lighthouse_dusk`（8）。支持通过 CLI（`palettes`、`palette-get`）与 MCP（`pixelfx_palettes`、`pixelfx_palette_get`）按中英文标签与色数发现和读取。
 - **导入与 PNG 提取**：CLI（`palette-import`、`palette-extract`）与 MCP（`pixelfx_palette_import`、`pixelfx_palette_extract`）支持导入本地 `.hex`（自动剥离 UTF-8 BOM、支持 `;`/`//` 注释、保留顺序与重复色、报告精确行号）与 `.gpl`（校验 `GIMP Palette` 文件头、`#` 注释、`Name:`/`Columns:`、`0..255` 通道与行号），以及从本地透明 PNG 提取 2～256 色（忽略 `alpha = 0`、未超额原色全量保留、超额使用确定性有界中位切分选取真实代表色、不足 2 色给出明确诊断）。复用既有大小限制、`workRoot`/符号链接边界与输出防覆盖保护，禁止网络读取，渲染阶段不执行文件 I/O。
 - **`paletteMap` 与 `paletteCycle`**：
   - `paletteMap`：按输入像素**实际 RGB** 与目标色板的颜色距离做最近色匹配（默认欧氏平方 `rgb`，可选 `redmean`；等距优先取最小索引），保留透明度且不执行默认亮度映射。
   - `paletteCycle`：按色板索引随帧周期偏移（支持 `forward`/`reverse`、整数 `cycles`、负偏移欧氏取模 `offset`、可选局部色段 `rangeStart`/`rangeEnd`、`exactMatch: true` 保留未命中原色；重复色固定取首次出现/最小索引；非整除帧数自然回绕且不额外生成重复末帧）。任意彩色图可前置 `paletteMap` 后再循环。
 - **节点色板批量覆盖**：`variants`、`batch` 与 MCP `pixelfx_render` 的 `overrides` 支持 `nodePalettes: { "<nodeId>": ["#RRGGBB", ...] }`，严格校验节点 ID 与 2～256 色合法性，不污染源配方。
 
-## 内置节点库（共 23 种）
+## 内置节点库（共 36 种）
 
-`circle`、`ring`、`noise`、`fractalNoise`、`particles`、`stroke`、`png`、`outline`、`glow`、`blend`、`colorize`、`mask`、`transform`、`displace`、`dissolve`、`posterize`、`levels`、`gradient`、`cellular`、`ripples`、`sparkle`、`paletteMap`、`paletteCycle`。
-
-执行 `node src/cli.ts describe <type>` 可查询权威的实时端口、默认值、参数范围、单位及可动画标志。
+- **基础与特效（23 种）**：`circle`、`ring`、`noise`、`fractalNoise`、`particles`、`stroke`、`png`、`outline`、`glow`、`blend`（支持 `normal`、`add`、`multiply`、`screen`、`overlay`、`softLight`、`hardLight`、`darken`、`lighten`、`subtract`、`colorDodge`）、`colorize`、`mask`、`transform`（支持 `flipX`/`flipY` 镜像翻转）、`displace`、`dissolve`、`posterize`、`levels`、`gradient`、`cellular`、`ripples`、`sparkle`（支持 `solid` 连续光束与 `dotted` 像素点状十字星芒）、`paletteMap`、`paletteCycle`。
+- **手绘像素风景、林线、天体光晕、遮挡光照、网点抖动与光学后处理（13 种）**：`sky`（支持 `stripes` 水平条纹暮色/夜空）、`cumulus`（支持 `bank` 云墙、`floating` 平底浮云、`ribbon` 斜向云带、`parted` 破云金边底光）、`ridge`（支持 `smooth`、`ridged`、`terrace`、`jagged`、`alpine` 阿尔卑斯三角峰、`mesa` 平顶花岗岩台地、`canyon` V 形峡谷，以及 `painterly` 双色分面/岩层与 `snowLine` 雪线）、`treeline`（支持 `conifer` 针叶松、`deciduous` 阔叶秋林、`mixed` 混合林、`rocks` 岸石）、`celestial`（原生色板 `sun`/`fullMoon`/`crescent` 弯月与阶梯同心像素光晕）、`godRays`、`rimLight`、`dither`（11 种纹理含 `screentone` 与 `stripes`）、`reflect`（`wavy` 波纹与 `glassy` 静水镜面微闪）、`bloom`、`chromaticAberration`、`vignette`、`colorAdjust`。
+- 单配方节点图上限已提升至 **64 节点**。执行 `node src/cli.ts describe <type>` 可查询权威的实时端口、默认值、参数范围、单位及可动画标志。
 
 ## 画布尺寸与边界采样
 

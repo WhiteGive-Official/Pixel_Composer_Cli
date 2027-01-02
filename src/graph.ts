@@ -13,7 +13,7 @@ export interface CompiledGraph<TNode extends GraphNodeRef> {
 
 export const GRAPH_LIMITS = {
   minNodes: 1,
-  maxNodes: 32,
+  maxNodes: 64,
 } as const;
 
 export const NODE_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/;

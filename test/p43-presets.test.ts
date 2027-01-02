@@ -119,7 +119,7 @@ test("cloudscape palette-swap variant changes colors only and preserves exact sh
 });
 
 test("preset catalog discovers new P4.3 presets in Chinese and English with loop filter", () => {
-  assert.deepEqual(searchPresets({ query: "云海" }).map((p) => p.name), ["cloudscape"]);
+  assert.equal(searchPresets({ query: "云海" }).some((p) => p.name === "cloudscape"), true);
   assert.deepEqual(searchPresets({ query: "星云" }).map((p) => p.name), ["nebula"]);
   assert.deepEqual(searchPresets({ query: "涟漪" }).map((p) => p.name), ["water_ripples"]);
   assert.deepEqual(searchPresets({ query: "极光" }).map((p) => p.name), ["aurora"]);
@@ -128,7 +128,7 @@ test("preset catalog discovers new P4.3 presets in Chinese and English with loop
   assert.deepEqual(searchPresets({ query: "治疗" }).map((p) => p.name), ["heal_motes"]);
   assert.deepEqual(searchPresets({ query: "命中" }).map((p) => p.name), ["hit_spark"]);
   assert.equal(searchPresets({ query: "topdown" }).some((p) => p.name === "water_ripples"), true);
-  assert.equal(searchPresets({ loop: true }).length, 9);
+  assert.equal(searchPresets({ loop: true }).length, 15);
   assert.equal(searchPresets({ loop: false }).length, 5);
 });
 

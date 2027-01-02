@@ -1,0 +1,293 @@
+{
+  "effect": "graph",
+  "width": 320,
+  "height": 180,
+  "frames": 16,
+  "fps": 8,
+  "seed": 6307,
+  "palette": [
+    "#0A1529",
+    "#12274A",
+    "#1E4278",
+    "#2F639E",
+    "#4D86BA",
+    "#79AED4",
+    "#B5D9EE",
+    "#EFF9FF"
+  ],
+  "output": "final_bloom",
+  "nodes": [
+    {
+      "id": "night_sky",
+      "type": "sky",
+      "palette": [
+        "#12326B",
+        "#184082",
+        "#205196",
+        "#2B66AA",
+        "#3A7DBD",
+        "#5297CE"
+      ],
+      "params": {
+        "horizonY": 0.64,
+        "curve": 1.32,
+        "mode": "dither",
+        "ditherPattern": "stripes",
+        "ditherContrast": 1.55,
+        "sunX": 0.19,
+        "sunY": 0.42,
+        "sunGlow": 0.26,
+        "sunRadius": 0.55,
+        "hazeStrength": 0.22,
+        "hazeHeight": 0.16
+      }
+    },
+    {
+      "id": "dotted_stars",
+      "type": "sparkle",
+      "palette": [
+        "#8EC4E6",
+        "#CFEBFB",
+        "#F5FCFF"
+      ],
+      "params": {
+        "count": 46,
+        "sizeMin": 1,
+        "sizeMax": 4,
+        "points": "four",
+        "style": "dotted",
+        "margin": 0.03,
+        "duty": 0.84,
+        "twinkleSpeed": 1,
+        "loop": true,
+        "brightness": 0.92,
+        "softness": 0.22
+      }
+    },
+    {
+      "id": "comp_stars",
+      "type": "blend",
+      "inputs": { "base": "night_sky", "layer": "dotted_stars" },
+      "params": { "mode": "screen", "opacity": 0.95 }
+    },
+    {
+      "id": "crescent_moon",
+      "type": "celestial",
+      "palette": [
+        "#5E98C8",
+        "#8DC0E2",
+        "#C4E4F7",
+        "#F5FCFF"
+      ],
+      "params": {
+        "cx": 0.19,
+        "cy": 0.36,
+        "radius": 0.064,
+        "kind": "crescent",
+        "phase": 0.45,
+        "crescentAngle": -10,
+        "haloRings": 2,
+        "haloScale": 2.3,
+        "haloOpacity": 0.42
+      }
+    },
+    {
+      "id": "comp_moon",
+      "type": "blend",
+      "inputs": { "base": "comp_stars", "layer": "crescent_moon" },
+      "params": { "mode": "normal", "opacity": 1 }
+    },
+    {
+      "id": "night_ribbons_raw",
+      "type": "cumulus",
+      "params": {
+        "shape": "ribbon",
+        "baseY": 0.19,
+        "bottomY": 0.52,
+        "height": 0.24,
+        "slope": 0.36,
+        "coverage": 0.52,
+        "puffScale": 18,
+        "billow": 0.54,
+        "octaves": 3,
+        "internalLobes": 0.34,
+        "lightX": 0.19,
+        "lightY": 0.36,
+        "rimWidth": 0.26,
+        "contrast": 1.18,
+        "flowX": 1,
+        "loop": true,
+        "period": 8
+      }
+    },
+    {
+      "id": "night_ribbons",
+      "type": "colorize",
+      "inputs": { "image": "night_ribbons_raw" },
+      "palette": [
+        "#132B52",
+        "#1A3866",
+        "#254D80",
+        "#36669B"
+      ],
+      "params": { "mode": "stepped", "gamma": 1.0 }
+    },
+    {
+      "id": "comp_clouds",
+      "type": "blend",
+      "inputs": { "base": "comp_moon", "layer": "night_ribbons" },
+      "params": { "mode": "normal", "opacity": 0.88 }
+    },
+    {
+      "id": "far_fjord_raw",
+      "type": "ridge",
+      "params": {
+        "horizonY": 0.635,
+        "bottomY": 0.64,
+        "amplitude": 0.2,
+        "slope": -0.22,
+        "scale": 44,
+        "octaves": 3,
+        "roughness": 0.48,
+        "style": "alpine",
+        "shading": "painterly",
+        "snowLine": 0.22,
+        "lightSide": -0.82,
+        "rimStrength": 0.26,
+        "fogBottom": 0.24,
+        "offsetX": 24
+      }
+    },
+    {
+      "id": "far_fjord",
+      "type": "colorize",
+      "inputs": { "image": "far_fjord_raw" },
+      "palette": [
+        "#1A325C",
+        "#274A7E",
+        "#39679E",
+        "#5588BA",
+        "#81B2D6"
+      ],
+      "params": { "mode": "stepped", "gamma": 1.0 }
+    },
+    {
+      "id": "comp_far_fjord",
+      "type": "blend",
+      "inputs": { "base": "comp_clouds", "layer": "far_fjord" },
+      "params": { "mode": "normal", "opacity": 1 }
+    },
+    {
+      "id": "snow_massif_raw",
+      "type": "ridge",
+      "params": {
+        "horizonY": 0.64,
+        "bottomY": 0.64,
+        "amplitude": 0.48,
+        "slope": -0.92,
+        "scale": 56,
+        "octaves": 4,
+        "roughness": 0.56,
+        "style": "alpine",
+        "shading": "painterly",
+        "snowLine": 0.56,
+        "lightSide": -0.84,
+        "rimStrength": 0.34,
+        "fogBottom": 0.12,
+        "offsetX": 16
+      }
+    },
+    {
+      "id": "snow_massif",
+      "type": "colorize",
+      "inputs": { "image": "snow_massif_raw" },
+      "palette": [
+        "#122445",
+        "#1D3966",
+        "#2D558B",
+        "#4879AD",
+        "#78A8CF",
+        "#A7CEE6",
+        "#D4ECFA"
+      ],
+      "params": { "mode": "stepped", "gamma": 0.98 }
+    },
+    {
+      "id": "comp_massif",
+      "type": "blend",
+      "inputs": { "base": "comp_far_fjord", "layer": "snow_massif" },
+      "params": { "mode": "normal", "opacity": 1 }
+    },
+    {
+      "id": "pine_shore_raw",
+      "type": "treeline",
+      "params": {
+        "baseY": 0.635,
+        "bottomY": 0.64,
+        "density": 0.84,
+        "treeHeight": 15,
+        "heightVar": 0.48,
+        "hillAmp": 0.08,
+        "gapCenter": 0.18,
+        "gapWidth": 0.34,
+        "style": "conifer",
+        "lightSide": -0.8,
+        "fogBottom": 0.14,
+        "offsetX": 11
+      }
+    },
+    {
+      "id": "pine_shore",
+      "type": "colorize",
+      "inputs": { "image": "pine_shore_raw" },
+      "palette": [
+        "#081322",
+        "#0F2138",
+        "#18334E",
+        "#254B69"
+      ],
+      "params": { "mode": "stepped", "gamma": 1.0 }
+    },
+    {
+      "id": "comp_shore",
+      "type": "blend",
+      "inputs": { "base": "comp_massif", "layer": "pine_shore" },
+      "params": { "mode": "normal", "opacity": 1 }
+    },
+    {
+      "id": "fjord_reflect",
+      "type": "reflect",
+      "inputs": { "image": "comp_shore" },
+      "params": {
+        "horizonY": 0.64,
+        "squish": 0.95,
+        "rippleStyle": "glassy",
+        "waveAmp": 1.5,
+        "waveFreq": 3.2,
+        "waveSpeed": 1,
+        "loop": true,
+        "dampening": 0.12,
+        "haze": 0.12,
+        "hazeHeight": 0.2,
+        "glintStrength": 0.46,
+        "glintX": 0.19,
+        "glintWidth": 0.32,
+        "horizonLine": 0.12
+      }
+    },
+    {
+      "id": "final_bloom",
+      "type": "bloom",
+      "inputs": { "image": "fjord_reflect" },
+      "params": {
+        "threshold": 0.86,
+        "knee": 0.1,
+        "radius": 7,
+        "intensity": 0.26,
+        "saturation": 1.04,
+        "warmth": -0.15,
+        "blendMode": "screen"
+      }
+    }
+  ]
+}

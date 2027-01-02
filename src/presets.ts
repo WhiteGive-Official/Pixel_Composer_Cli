@@ -109,6 +109,48 @@ export const PRESET_CATALOG: readonly PresetMeta[] = Object.freeze([
     summary: "Transparent one-shot impact hit spark with cross slash flash, ring, and burst debris.",
     tags: ["hit", "spark", "impact", "flash", "combat", "oneshot", "sprite", "transparent", "命中", "火花", "打击", "受击", "透明", "一次性"],
   },
+  {
+    name: "sunbreak_clouds",
+    path: "presets/sunbreak_clouds.json",
+    loop: true,
+    summary: "Ultrawide emerald sunbreak pixel-art landscape with cloud-occluded sun, volumetric god rays, screentone-dithered cumulus walls, mirror sea reflection, bloom, and chromatic aberration.",
+    tags: ["landscape", "scenery", "sunbreak", "clouds", "cumulus", "godrays", "dither", "water", "reflection", "seascape", "fullframe", "loop", "风景", "风景画", "云海", "丁达尔", "逆光", "海面", "倒影", "抖动", "循环"],
+  },
+  {
+    name: "alpine_lake",
+    path: "presets/alpine_lake.json",
+    loop: true,
+    summary: "Dusk alpine mountain lake landscape with layered parallax ridges, rim-lit peaks, occluded sunset rays, dithered twilight sky, mirror lake ripples, and optical bloom.",
+    tags: ["landscape", "scenery", "mountain", "ridge", "alpine", "lake", "sunset", "dusk", "reflection", "fullframe", "loop", "风景", "风景画", "山脉", "湖泊", "日落", "晚霞", "倒影", "循环"],
+  },
+  {
+    name: "moonlit_coast",
+    path: "presets/moonlit_coast.json",
+    loop: true,
+    summary: "Moonlit misty coast pixel-art landscape with starry night sky, cloud-occluded silver moonbeams, rim-lit coastal cliffs, hatch-dithered shadows, and shimmering ocean reflection.",
+    tags: ["landscape", "scenery", "moon", "night", "coast", "cliff", "ocean", "stars", "mist", "reflection", "fullframe", "loop", "风景", "风景画", "月夜", "海岸", "星空", "倒影", "迷雾", "循环"],
+  },
+  {
+    name: "granite_valley",
+    path: "presets/granite_valley.json",
+    loop: true,
+    summary: "Painterly daylight granite mesa and canyon valley with drifting golden-bellied floating clouds, autumn conifer shorelines, and glassy mirror lake reflection.",
+    tags: ["landscape", "scenery", "granite", "mesa", "canyon", "mountain", "clouds", "forest", "pine", "lake", "reflection", "painterly", "fullframe", "loop", "风景", "风景画", "峡谷", "花岗岩", "浮云", "松林", "镜面湖", "手绘", "循环"],
+  },
+  {
+    name: "pastel_dusk_lake",
+    path: "presets/pastel_dusk_lake.json",
+    loop: true,
+    summary: "Serene pastel rose-peach sunset lake with stepped-halo sun, swept diagonal cloud ribbons, broad alpine peaks, mixed autumn lakeside foliage, and glassy water reflection.",
+    tags: ["landscape", "scenery", "pastel", "sunset", "pink", "sun", "clouds", "ribbon", "alpine", "lake", "autumn", "trees", "reflection", "painterly", "fullframe", "loop", "风景", "风景画", "粉紫", "晚霞", "日落", "湖泊", "秋林", "镜面", "手绘", "循环"],
+  },
+  {
+    name: "starry_fjord",
+    path: "presets/starry_fjord.json",
+    loop: true,
+    summary: "Crisp starry alpine fjord night with scanline-striped cobalt sky, dotted cross stars, stepped-halo crescent moon, snow-capped peaks, dark pine shoreline, and glassy fjord reflection.",
+    tags: ["landscape", "scenery", "night", "fjord", "moon", "crescent", "stars", "snow", "alpine", "pine", "lake", "reflection", "painterly", "fullframe", "loop", "风景", "风景画", "星夜", "峡湾", "弯月", "雪山", "星空", "倒影", "手绘", "循环"],
+  },
 ]);
 
 export function listPresets(): readonly PresetMeta[] {

@@ -122,8 +122,8 @@ test("detects duplicate ids, invalid ids, dangling refs, invalid output, self-lo
   }
 });
 
-test("enforces max 32 nodes limit", () => {
-  const nodes: TestNode[] = Array.from({ length: 33 }, (_, i) => ({
+test("enforces max 64 nodes limit", () => {
+  const nodes: TestNode[] = Array.from({ length: 65 }, (_, i) => ({
     id: `n${i}`,
     inputs: {},
     label: `n${i}`,

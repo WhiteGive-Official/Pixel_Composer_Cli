@@ -63,6 +63,16 @@ export const sparkleNode: NodeSpec = {
       description: "Cross star shape: 4 cardinal rays or 8 rays including diagonals.",
     },
     {
+      name: "style",
+      type: "enum",
+      default: "solid",
+      values: ["solid", "dotted"],
+      unit: "none",
+      animatable: false,
+      description:
+        "solid = continuous pixel starlight rays; dotted = crisp 1px-gapped pixel cross stars, hollow diamonds, and pinpoints for starry night skies.",
+    },
+    {
       name: "margin",
       type: "number",
       default: 0.06,
@@ -131,6 +141,7 @@ export const sparkleNode: NodeSpec = {
     const minLen = Math.min(params.sizeMin as number, params.sizeMax as number);
     const maxLen = Math.max(params.sizeMin as number, params.sizeMax as number);
     const eight = params.points === "eight";
+    const dotted = params.style === "dotted";
     const margin = params.margin as number;
     const duty = params.duty as number;
     const twinkleSpeed = params.twinkleSpeed as number;
@@ -176,6 +187,44 @@ export const sparkleNode: NodeSpec = {
       if (vis <= 0.02) continue;
 
       const len = Math.max(1, Math.round(baseLen * (0.45 + 0.55 * pulse)));
+
+      if (dotted) {
+        if (baseLen < 1.55) {
+          // Crisp single-pixel pinpoint star
+          plotMax(sx, sy, vis);
+        } else if (baseLen < 2.65) {
+          // Iconic 4-pixel hollow pixel diamond star
+          plotMax(sx + 1, sy, vis);
+          plotMax(sx - 1, sy, vis);
+          plotMax(sx, sy + 1, vis);
+          plotMax(sx, sy - 1, vis);
+        } else {
+          // Crisp 1px-gapped dotted cross hero star (center + d = 2, 4, ...)
+          plotMax(sx, sy, vis);
+          const maxD = Math.max(2, len % 2 === 0 ? len : len + 1);
+          for (let d = 2; d <= maxD; d += 2) {
+            const fall =
+              softness <= 0 ? 1 : clamp01(1 - (d / (maxD + 2)) * softness * 0.9);
+            const rayVal = vis * fall;
+            plotMax(sx + d, sy, rayVal);
+            plotMax(sx - d, sy, rayVal);
+            plotMax(sx, sy + d, rayVal);
+            plotMax(sx, sy - d, rayVal);
+          }
+          if (eight) {
+            const diagMax = Math.floor(maxD * 0.65);
+            for (let d = 2; d <= diagMax; d += 2) {
+              const rayVal = vis * 0.72;
+              plotMax(sx + d, sy + d, rayVal);
+              plotMax(sx - d, sy + d, rayVal);
+              plotMax(sx + d, sy - d, rayVal);
+              plotMax(sx - d, sy - d, rayVal);
+            }
+          }
+        }
+        continue;
+      }
+
       plotMax(sx, sy, vis);
 
       for (let d = 1; d <= len; d++) {

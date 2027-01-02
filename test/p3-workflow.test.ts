@@ -51,7 +51,23 @@ test("preset search supports Chinese and English keywords and loop filter", () =
   const loopOnly = searchPresets({ loop: true });
   assert.deepEqual(
     loopOnly.map((p) => p.name).sort(),
-    ["aurora", "cloudscape", "fire", "heal_motes", "nebula", "portal", "rain", "shield", "water_ripples"],
+    [
+      "alpine_lake",
+      "aurora",
+      "cloudscape",
+      "fire",
+      "granite_valley",
+      "heal_motes",
+      "moonlit_coast",
+      "nebula",
+      "pastel_dusk_lake",
+      "portal",
+      "rain",
+      "shield",
+      "starry_fjord",
+      "sunbreak_clouds",
+      "water_ripples",
+    ],
   );
 
   const slashEn = searchPresets({ query: "sword" });

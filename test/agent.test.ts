@@ -16,13 +16,20 @@ function runCli(args: readonly string[]) {
 
 const ALL_NODE_TYPES = [
   "blend",
+  "bloom",
+  "celestial",
   "cellular",
+  "chromaticAberration",
   "circle",
+  "colorAdjust",
   "colorize",
+  "cumulus",
   "displace",
   "dissolve",
+  "dither",
   "fractalNoise",
   "glow",
+  "godRays",
   "gradient",
   "levels",
   "mask",
@@ -33,14 +40,20 @@ const ALL_NODE_TYPES = [
   "particles",
   "png",
   "posterize",
+  "reflect",
+  "ridge",
+  "rimLight",
   "ring",
   "ripples",
+  "sky",
   "sparkle",
   "stroke",
   "transform",
+  "treeline",
+  "vignette",
 ];
 
-test("list returns effects, all 23 registered nodes, and 14 presets as single JSON", () => {
+test("list returns effects, all 36 registered nodes, and 20 presets as single JSON", () => {
   const res = runCli(["list"]);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stderr, "");
@@ -59,19 +72,25 @@ test("list returns effects, all 23 registered nodes, and 14 presets as single JS
   assert.deepEqual(
     payload.presets.map((p) => p.name).sort(),
     [
+      "alpine_lake",
       "aurora",
       "cloudscape",
       "explosion",
       "fire",
+      "granite_valley",
       "heal_motes",
       "hit_spark",
       "lightning",
+      "moonlit_coast",
       "nebula",
+      "pastel_dusk_lake",
       "portal",
       "rain",
       "shield",
       "slash",
       "smoke",
+      "starry_fjord",
+      "sunbreak_clouds",
       "water_ripples",
     ],
   );

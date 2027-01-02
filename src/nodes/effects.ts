@@ -222,7 +222,19 @@ export const blendNode: NodeSpec = {
       name: "mode",
       type: "enum",
       default: "normal",
-      values: ["normal", "add", "multiply", "screen"],
+      values: [
+        "normal",
+        "add",
+        "multiply",
+        "screen",
+        "overlay",
+        "softLight",
+        "hardLight",
+        "darken",
+        "lighten",
+        "subtract",
+        "colorDodge",
+      ],
       unit: "none",
       animatable: false,
       description: "Blend mode used to composite layer over base.",
@@ -283,6 +295,66 @@ export const blendNode: NodeSpec = {
         pR = lr * la * (1 - ba) + br * ba * (1 - la) + sr * la * ba;
         pG = lg * la * (1 - ba) + bg * ba * (1 - la) + sg * la * ba;
         pB = lb * la * (1 - ba) + bb * ba * (1 - la) + sb * la * ba;
+      } else if (mode === "overlay") {
+        outA = clamp01(la + ba * (1 - la));
+        const cr = br < 0.5 ? 2 * br * lr : 1 - 2 * (1 - br) * (1 - lr);
+        const cg = bg < 0.5 ? 2 * bg * lg : 1 - 2 * (1 - bg) * (1 - lg);
+        const cb = bb < 0.5 ? 2 * bb * lb : 1 - 2 * (1 - bb) * (1 - lb);
+        pR = lr * la * (1 - ba) + br * ba * (1 - la) + cr * la * ba;
+        pG = lg * la * (1 - ba) + bg * ba * (1 - la) + cg * la * ba;
+        pB = lb * la * (1 - ba) + bb * ba * (1 - la) + cb * la * ba;
+      } else if (mode === "softLight") {
+        outA = clamp01(la + ba * (1 - la));
+        const soft = (b: number, l: number) =>
+          (1 - 2 * l) * b * b + 2 * l * b;
+        const cr = clamp01(soft(br, lr));
+        const cg = clamp01(soft(bg, lg));
+        const cb = clamp01(soft(bb, lb));
+        pR = lr * la * (1 - ba) + br * ba * (1 - la) + cr * la * ba;
+        pG = lg * la * (1 - ba) + bg * ba * (1 - la) + cg * la * ba;
+        pB = lb * la * (1 - ba) + bb * ba * (1 - la) + cb * la * ba;
+      } else if (mode === "hardLight") {
+        outA = clamp01(la + ba * (1 - la));
+        const cr = lr < 0.5 ? 2 * br * lr : 1 - 2 * (1 - br) * (1 - lr);
+        const cg = lg < 0.5 ? 2 * bg * lg : 1 - 2 * (1 - bg) * (1 - lg);
+        const cb = lb < 0.5 ? 2 * bb * lb : 1 - 2 * (1 - bb) * (1 - lb);
+        pR = lr * la * (1 - ba) + br * ba * (1 - la) + cr * la * ba;
+        pG = lg * la * (1 - ba) + bg * ba * (1 - la) + cg * la * ba;
+        pB = lb * la * (1 - ba) + bb * ba * (1 - la) + cb * la * ba;
+      } else if (mode === "darken") {
+        outA = clamp01(la + ba * (1 - la));
+        const cr = Math.min(br, lr);
+        const cg = Math.min(bg, lg);
+        const cb = Math.min(bb, lb);
+        pR = lr * la * (1 - ba) + br * ba * (1 - la) + cr * la * ba;
+        pG = lg * la * (1 - ba) + bg * ba * (1 - la) + cg * la * ba;
+        pB = lb * la * (1 - ba) + bb * ba * (1 - la) + cb * la * ba;
+      } else if (mode === "lighten") {
+        outA = clamp01(la + ba * (1 - la));
+        const cr = Math.max(br, lr);
+        const cg = Math.max(bg, lg);
+        const cb = Math.max(bb, lb);
+        pR = lr * la * (1 - ba) + br * ba * (1 - la) + cr * la * ba;
+        pG = lg * la * (1 - ba) + bg * ba * (1 - la) + cg * la * ba;
+        pB = lb * la * (1 - ba) + bb * ba * (1 - la) + cb * la * ba;
+      } else if (mode === "subtract") {
+        outA = clamp01(la + ba * (1 - la));
+        const cr = clamp01(br - lr);
+        const cg = clamp01(bg - lg);
+        const cb = clamp01(bb - lb);
+        pR = br * ba * (1 - la) + cr * la * ba;
+        pG = bg * ba * (1 - la) + cg * la * ba;
+        pB = bb * ba * (1 - la) + cb * la * ba;
+      } else if (mode === "colorDodge") {
+        outA = clamp01(la + ba * (1 - la));
+        const dodge = (b: number, l: number) =>
+          b <= 0 ? 0 : l >= 0.999 ? 1 : clamp01(b / (1 - l));
+        const cr = dodge(br, lr);
+        const cg = dodge(bg, lg);
+        const cb = dodge(bb, lb);
+        pR = lr * la * (1 - ba) + br * ba * (1 - la) + cr * la * ba;
+        pG = lg * la * (1 - ba) + bg * ba * (1 - la) + cg * la * ba;
+        pB = lb * la * (1 - ba) + bb * ba * (1 - la) + cb * la * ba;
       } else {
         // normal (source-over)
         outA = clamp01(la + ba * (1 - la));

@@ -1,0 +1,283 @@
+{
+  "effect": "graph",
+  "width": 256,
+  "height": 128,
+  "frames": 16,
+  "fps": 8,
+  "seed": 8842,
+  "palette": [
+    "#0A1522",
+    "#152B3E",
+    "#24485E",
+    "#3A6E7F",
+    "#5C9AA1",
+    "#8CC4BC",
+    "#C4E8D8",
+    "#F2FFF8"
+  ],
+  "nodes": [
+    {
+      "id": "night_sky",
+      "type": "sky",
+      "params": {
+        "horizonY": 0.75,
+        "angle": 12,
+        "curve": 1.15,
+        "mode": "smooth",
+        "sunX": 0.72,
+        "sunY": 0.24,
+        "sunGlow": 0.55,
+        "sunRadius": 0.65,
+        "hazeStrength": 0.25,
+        "hazeHeight": 0.16
+      },
+      "palette": [
+        "#07101C",
+        "#112438",
+        "#1F4258",
+        "#376878",
+        "#6BA5A5"
+      ]
+    },
+    {
+      "id": "stars",
+      "type": "sparkle",
+      "params": {
+        "count": 26,
+        "sizeMin": 1,
+        "sizeMax": 2.5,
+        "points": "four",
+        "margin": 0.04,
+        "duty": 0.72,
+        "brightness": 0.85,
+        "softness": 0.4,
+        "loop": true
+      },
+      "palette": ["#4F7F8E", "#9ED2CE", "#E6FFF8", "#FFFFFF"]
+    },
+    {
+      "id": "c1",
+      "type": "blend",
+      "inputs": { "base": "night_sky", "layer": "stars" },
+      "params": { "mode": "screen", "opacity": 0.78 }
+    },
+    {
+      "id": "night_clouds_raw",
+      "type": "cumulus",
+      "params": {
+        "baseY": 0.48,
+        "bottomY": 0.75,
+        "height": 0.42,
+        "slope": 0.26,
+        "coverage": 0.56,
+        "puffScale": 22,
+        "billow": 0.72,
+        "octaves": 3,
+        "internalLobes": 0.55,
+        "lightX": 0.72,
+        "lightY": 0.24,
+        "rimWidth": 0.3,
+        "contrast": 1.15,
+        "sunGapX": 0.72,
+        "sunGapY": 0.24,
+        "sunGapRadius": 0.24,
+        "flowX": 1,
+        "flowY": 0,
+        "loop": true,
+        "period": 8
+      }
+    },
+    {
+      "id": "night_clouds",
+      "type": "dither",
+      "inputs": { "image": "night_clouds_raw" },
+      "params": {
+        "pattern": "bayer4",
+        "colorMode": "luminance",
+        "contrast": 2.4,
+        "gamma": 1.0
+      },
+      "palette": [
+        "#0C1C2B",
+        "#1A364B",
+        "#2E5A6E",
+        "#5D949B",
+        "#A7D7CC",
+        "#EBFDF5"
+      ]
+    },
+    {
+      "id": "moon_beams_raw",
+      "type": "godRays",
+      "inputs": { "occluder": "night_clouds" },
+      "params": {
+        "cx": 0.72,
+        "cy": 0.24,
+        "sunRadius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 0, "value": 0.1, "easing": "easeInOut" },
+            { "frame": 8, "value": 0.115, "easing": "easeInOut" }
+          ]
+        },
+        "samples": 32,
+        "length": 0.88,
+        "decay": 0.965,
+        "intensity": 1.12,
+        "lightWrap": 0.38,
+        "mode": "occludedSun"
+      }
+    },
+    {
+      "id": "moon_beams",
+      "type": "colorize",
+      "inputs": { "image": "moon_beams_raw" },
+      "params": { "mode": "smooth", "gamma": 0.95, "alphaThreshold": 0 },
+      "palette": ["#163344", "#4D8B96", "#A4DCD3", "#E8FFF7", "#FFFFFF"]
+    },
+    {
+      "id": "c2",
+      "type": "blend",
+      "inputs": { "base": "c1", "layer": "night_clouds" },
+      "params": { "mode": "normal", "opacity": 0.94 }
+    },
+    {
+      "id": "c3",
+      "type": "blend",
+      "inputs": { "base": "c2", "layer": "moon_beams" },
+      "params": { "mode": "screen", "opacity": 0.92 }
+    },
+    {
+      "id": "cliff_raw",
+      "type": "ridge",
+      "params": {
+        "horizonY": 0.76,
+        "bottomY": 0.75,
+        "amplitude": 0.34,
+        "slope": 0.45,
+        "scale": 34,
+        "octaves": 4,
+        "roughness": 0.54,
+        "style": "ridged",
+        "shading": "lit",
+        "lightSide": 0.85,
+        "rimStrength": 0.55,
+        "fogBottom": 0.26,
+        "offsetX": 54
+      }
+    },
+    {
+      "id": "cliff",
+      "type": "dither",
+      "inputs": { "image": "cliff_raw" },
+      "params": {
+        "pattern": "crosshatch",
+        "colorMode": "luminance",
+        "contrast": 2.4
+      },
+      "palette": [
+        "#08111B",
+        "#122436",
+        "#214155",
+        "#487B89",
+        "#9ED2CA"
+      ]
+    },
+    {
+      "id": "cliff_rim_raw",
+      "type": "rimLight",
+      "inputs": { "image": "cliff" },
+      "params": {
+        "lightMode": "point",
+        "lightX": 0.72,
+        "lightY": 0.24,
+        "width": 3,
+        "wrap": 0.12,
+        "softness": 0.35,
+        "intensity": 1.1,
+        "outputMode": "rim"
+      }
+    },
+    {
+      "id": "cliff_rim",
+      "type": "colorize",
+      "inputs": { "image": "cliff_rim_raw" },
+      "params": { "mode": "smooth", "gamma": 1.0, "alphaThreshold": 0 },
+      "palette": ["#2E5C6C", "#78B8B8", "#D4F7EB", "#FFFFFF"]
+    },
+    {
+      "id": "c4",
+      "type": "blend",
+      "inputs": { "base": "c3", "layer": "cliff" },
+      "params": { "mode": "normal", "opacity": 1 }
+    },
+    {
+      "id": "c5",
+      "type": "blend",
+      "inputs": { "base": "c4", "layer": "cliff_rim" },
+      "params": { "mode": "screen", "opacity": 0.7 }
+    },
+    {
+      "id": "ocean",
+      "type": "reflect",
+      "inputs": { "image": "c5" },
+      "params": {
+        "horizonY": 0.75,
+        "squish": 0.9,
+        "waveAmp": 4,
+        "waveFreq": 4.4,
+        "waveSpeed": 1,
+        "loop": true,
+        "dampening": 0.32,
+        "haze": 0.24,
+        "hazeHeight": 0.2,
+        "glintStrength": 0.8,
+        "glintX": 0.72,
+        "glintWidth": 0.26,
+        "horizonLine": 0.34
+      }
+    },
+    {
+      "id": "post_bloom",
+      "type": "bloom",
+      "inputs": { "image": "ocean" },
+      "params": {
+        "threshold": 0.74,
+        "knee": 0.16,
+        "radius": 14,
+        "intensity": 0.34,
+        "saturation": 1.05,
+        "warmth": -0.2,
+        "blendMode": "screen"
+      }
+    },
+    {
+      "id": "post_ca",
+      "type": "chromaticAberration",
+      "inputs": { "image": "post_bloom" },
+      "params": {
+        "mode": "radial",
+        "strength": 1.5,
+        "cx": 0.5,
+        "cy": 0.45,
+        "intensity": 0.5,
+        "falloff": 1.2,
+        "boundary": "clamp"
+      }
+    },
+    {
+      "id": "out",
+      "type": "vignette",
+      "inputs": { "image": "post_ca" },
+      "params": {
+        "strength": 0.46,
+        "radius": 0.72,
+        "softness": 0.54,
+        "cx": 0.64,
+        "cy": 0.32,
+        "warmth": -0.35
+      }
+    }
+  ],
+  "output": "out"
+}

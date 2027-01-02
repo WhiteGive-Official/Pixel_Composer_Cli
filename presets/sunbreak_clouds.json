@@ -1,0 +1,410 @@
+{
+  "effect": "graph",
+  "width": 320,
+  "height": 132,
+  "frames": 16,
+  "fps": 8,
+  "seed": 7319,
+  "palette": [
+    "#041D22",
+    "#0B3D42",
+    "#16615B",
+    "#3B5E44",
+    "#86744A",
+    "#CDA25A",
+    "#FCE08A",
+    "#FFF9DC"
+  ],
+  "nodes": [
+    {
+      "id": "sky_bg",
+      "type": "sky",
+      "params": {
+        "horizonY": 0.85,
+        "angle": -26,
+        "curve": 0.9,
+        "mode": "smooth",
+        "sunX": 0.14,
+        "sunY": 0.18,
+        "sunGlow": 0.42,
+        "sunRadius": 0.85,
+        "hazeStrength": 0.22,
+        "hazeHeight": 0.18
+      },
+      "palette": [
+        "#032C32",
+        "#085154",
+        "#127870",
+        "#259E88",
+        "#58C9A6"
+      ]
+    },
+    {
+      "id": "bg_emerald_raw",
+      "type": "cumulus",
+      "params": {
+        "baseY": 0.44,
+        "bottomY": 0.85,
+        "height": 0.42,
+        "slope": -0.32,
+        "coverage": 0.64,
+        "puffScale": 24,
+        "billow": 0.78,
+        "octaves": 3,
+        "internalLobes": 0.35,
+        "lightX": 0.13,
+        "lightY": 0.18,
+        "rimWidth": 0.22,
+        "contrast": 1.0,
+        "offsetX": 48,
+        "offsetY": -6
+      }
+    },
+    {
+      "id": "bg_emerald",
+      "type": "dither",
+      "inputs": { "image": "bg_emerald_raw" },
+      "params": {
+        "pattern": "dots",
+        "colorMode": "luminance",
+        "contrast": 2.4,
+        "gamma": 1.0
+      },
+      "palette": [
+        "#093A3A",
+        "#125C4F",
+        "#1F8263",
+        "#38A97C",
+        "#73D8A8"
+      ]
+    },
+    {
+      "id": "s1",
+      "type": "blend",
+      "inputs": { "base": "sky_bg", "layer": "bg_emerald" },
+      "params": { "mode": "normal", "opacity": 0.92 }
+    },
+    {
+      "id": "sun_warm_wash",
+      "type": "circle",
+      "params": {
+        "cx": 0.1,
+        "cy": 0.15,
+        "radius": 0.95,
+        "brightness": 0.96,
+        "softness": 0.95
+      }
+    },
+    {
+      "id": "sun_warm_color",
+      "type": "colorize",
+      "inputs": { "image": "sun_warm_wash" },
+      "params": { "mode": "smooth", "gamma": 1.0, "alphaThreshold": 0 },
+      "palette": ["#163B3D", "#8B6638", "#D99F55", "#F9D682", "#FFF4C8"]
+    },
+    {
+      "id": "s1_warm",
+      "type": "blend",
+      "inputs": { "base": "s1", "layer": "sun_warm_color" },
+      "params": { "mode": "screen", "opacity": 0.85 }
+    },
+    {
+      "id": "left_cloud_raw",
+      "type": "cumulus",
+      "params": {
+        "baseY": 0.46,
+        "bottomY": 0.85,
+        "height": 0.46,
+        "slope": 0.65,
+        "coverage": 0.52,
+        "puffScale": 20,
+        "billow": 0.78,
+        "octaves": 3,
+        "internalLobes": 0.55,
+        "lightX": 0.1,
+        "lightY": 0.15,
+        "rimWidth": 0.34,
+        "contrast": 1.15,
+        "sunGapX": 0.08,
+        "sunGapY": 0.1,
+        "sunGapRadius": 0.24,
+        "offsetX": -14,
+        "offsetY": 10
+      }
+    },
+    {
+      "id": "left_cloud",
+      "type": "dither",
+      "inputs": { "image": "left_cloud_raw" },
+      "params": {
+        "pattern": "screentone",
+        "colorMode": "luminance",
+        "contrast": 2.5,
+        "gamma": 0.95
+      },
+      "palette": [
+        "#5B4D36",
+        "#927044",
+        "#C89552",
+        "#ECC373",
+        "#FCE297",
+        "#FFF6CE"
+      ]
+    },
+    {
+      "id": "occluded_sun_raw",
+      "type": "godRays",
+      "inputs": { "occluder": "left_cloud" },
+      "params": {
+        "cx": 0.11,
+        "cy": 0.16,
+        "sunRadius": {
+          "loop": true,
+          "keyframes": [
+            { "frame": 0, "value": 0.15, "easing": "easeInOut" },
+            { "frame": 8, "value": 0.175, "easing": "easeInOut" }
+          ]
+        },
+        "samples": 40,
+        "length": 0.95,
+        "decay": 0.97,
+        "intensity": 1.22,
+        "alphaThreshold": 0.3,
+        "lightWrap": 0.48,
+        "mode": "occludedSun"
+      }
+    },
+    {
+      "id": "occluded_sun",
+      "type": "colorize",
+      "inputs": { "image": "occluded_sun_raw" },
+      "params": { "mode": "smooth", "gamma": 0.95, "alphaThreshold": 0 },
+      "palette": [
+        "#3A2210",
+        "#A66932",
+        "#E5A655",
+        "#FAD885",
+        "#FFF3C4",
+        "#FFFFFF"
+      ]
+    },
+    {
+      "id": "s2",
+      "type": "blend",
+      "inputs": { "base": "s1_warm", "layer": "left_cloud" },
+      "params": { "mode": "normal", "opacity": 1 }
+    },
+    {
+      "id": "s3",
+      "type": "blend",
+      "inputs": { "base": "s2", "layer": "occluded_sun" },
+      "params": { "mode": "screen", "opacity": 0.94 }
+    },
+    {
+      "id": "shadow_rays",
+      "type": "godRays",
+      "inputs": { "occluder": "left_cloud" },
+      "params": {
+        "cx": 0.11,
+        "cy": 0.16,
+        "sunRadius": 0.14,
+        "samples": 36,
+        "length": 0.92,
+        "decay": 0.96,
+        "intensity": 1.2,
+        "alphaThreshold": 0.3,
+        "lightWrap": 0,
+        "mode": "shadow"
+      }
+    },
+    {
+      "id": "s4",
+      "type": "blend",
+      "inputs": { "base": "s3", "layer": "shadow_rays" },
+      "params": { "mode": "multiply", "opacity": 0.46 }
+    },
+    {
+      "id": "hero_cloud_raw",
+      "type": "cumulus",
+      "params": {
+        "baseY": 0.66,
+        "bottomY": 0.85,
+        "height": 0.44,
+        "slope": -0.82,
+        "coverage": 0.56,
+        "puffScale": 22,
+        "billow": 0.8,
+        "octaves": 3,
+        "internalLobes": 0.65,
+        "lightX": 0.12,
+        "lightY": 0.16,
+        "rimWidth": 0.32,
+        "contrast": 1.25,
+        "offsetX": 14,
+        "offsetY": 6
+      }
+    },
+    {
+      "id": "hero_cloud",
+      "type": "dither",
+      "inputs": { "image": "hero_cloud_raw" },
+      "params": {
+        "pattern": "screentone",
+        "colorMode": "luminance",
+        "contrast": 2.4,
+        "gamma": 1.0
+      },
+      "palette": [
+        "#041E24",
+        "#0C393D",
+        "#215249",
+        "#6B633F",
+        "#BD9550",
+        "#F5D47C",
+        "#FFF5C4"
+      ]
+    },
+    {
+      "id": "hero_rim_raw",
+      "type": "rimLight",
+      "inputs": { "image": "hero_cloud" },
+      "params": {
+        "lightMode": "point",
+        "lightX": 0.13,
+        "lightY": 0.18,
+        "width": 4,
+        "wrap": 0.15,
+        "softness": 0.45,
+        "intensity": 1.15,
+        "outputMode": "rim"
+      }
+    },
+    {
+      "id": "hero_rim",
+      "type": "colorize",
+      "inputs": { "image": "hero_rim_raw" },
+      "params": { "mode": "smooth", "gamma": 1.0, "alphaThreshold": 0 },
+      "palette": ["#785426", "#E5B45C", "#FFE89A", "#FFFBE2"]
+    },
+    {
+      "id": "s5",
+      "type": "blend",
+      "inputs": { "base": "s4", "layer": "hero_cloud" },
+      "params": { "mode": "normal", "opacity": 1 }
+    },
+    {
+      "id": "s6",
+      "type": "blend",
+      "inputs": { "base": "s5", "layer": "hero_rim" },
+      "params": { "mode": "screen", "opacity": 0.62 }
+    },
+    {
+      "id": "fg_peak_raw",
+      "type": "cumulus",
+      "params": {
+        "baseY": 0.94,
+        "bottomY": 0.85,
+        "height": 0.44,
+        "slope": -0.72,
+        "coverage": 0.5,
+        "puffScale": 17,
+        "billow": 0.82,
+        "octaves": 3,
+        "internalLobes": 0.62,
+        "lightX": 0.13,
+        "lightY": 0.18,
+        "rimWidth": 0.28,
+        "contrast": 1.35,
+        "offsetX": 148,
+        "offsetY": 22
+      }
+    },
+    {
+      "id": "fg_peak",
+      "type": "dither",
+      "inputs": { "image": "fg_peak_raw" },
+      "params": {
+        "pattern": "hatch45",
+        "colorMode": "luminance",
+        "contrast": 2.4,
+        "gamma": 1.05
+      },
+      "palette": [
+        "#04181E",
+        "#0A2F34",
+        "#1D4B44",
+        "#68603C",
+        "#C89C52",
+        "#FBE08B"
+      ]
+    },
+    {
+      "id": "s7",
+      "type": "blend",
+      "inputs": { "base": "s6", "layer": "fg_peak" },
+      "params": { "mode": "normal", "opacity": 1 }
+    },
+    {
+      "id": "water",
+      "type": "reflect",
+      "inputs": { "image": "s7" },
+      "params": {
+        "horizonY": 0.85,
+        "squish": 0.85,
+        "waveAmp": 4.2,
+        "waveFreq": 4.5,
+        "waveSpeed": 1,
+        "loop": true,
+        "dampening": 0.28,
+        "haze": 0.24,
+        "hazeHeight": 0.25,
+        "glintStrength": 0.78,
+        "glintX": 0.2,
+        "glintWidth": 0.36,
+        "horizonLine": 0.32
+      }
+    },
+    {
+      "id": "post_bloom",
+      "type": "bloom",
+      "inputs": { "image": "water" },
+      "params": {
+        "threshold": 0.78,
+        "knee": 0.14,
+        "radius": 14,
+        "intensity": 0.34,
+        "saturation": 1.12,
+        "warmth": 0.22,
+        "blendMode": "screen"
+      }
+    },
+    {
+      "id": "post_ca",
+      "type": "chromaticAberration",
+      "inputs": { "image": "post_bloom" },
+      "params": {
+        "mode": "radial",
+        "strength": 1.8,
+        "cx": 0.45,
+        "cy": 0.5,
+        "intensity": 0.58,
+        "falloff": 1.1,
+        "boundary": "clamp"
+      }
+    },
+    {
+      "id": "out",
+      "type": "vignette",
+      "inputs": { "image": "post_ca" },
+      "params": {
+        "strength": 0.44,
+        "radius": 0.76,
+        "softness": 0.56,
+        "cx": 0.24,
+        "cy": 0.28,
+        "warmth": -0.25
+      }
+    }
+  ],
+  "output": "out"
+}

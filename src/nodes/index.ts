@@ -1,5 +1,7 @@
 import { GPU_SUPPORTED_NODE_TYPES } from "../gpu/types.ts";
+import { celestialNode } from "./celestial.ts";
 import { cellularNode } from "./cellular.ts";
+import { ditherNode } from "./dither.ts";
 import {
   applyPaletteMapping,
   blendNode,
@@ -10,11 +12,21 @@ import {
 } from "./effects.ts";
 export type { PaletteMapMode, PaletteMapOptions } from "./effects.ts";
 export { applyPaletteMapping };
+import { treelineNode } from "./foliage.ts";
 import { gradientNode } from "./gradient.ts";
 import { pngNode } from "./image.ts";
+import { cumulusNode, ridgeNode, skyNode } from "./landscape.ts";
 import { levelsNode } from "./levels.ts";
+import { godRaysNode, rimLightNode } from "./lighting.ts";
 import { paletteCycleNode, paletteMapNode } from "./palette.ts";
 import { particlesNode } from "./particles.ts";
+import {
+  bloomNode,
+  chromaticAberrationNode,
+  colorAdjustNode,
+  reflectNode,
+  vignetteNode,
+} from "./postfx.ts";
 import { posterizeNode } from "./posterize.ts";
 import { dissolveNode, fractalNoiseNode, strokeNode } from "./procedural.ts";
 import { ripplesNode } from "./ripples.ts";
@@ -58,12 +70,28 @@ const ALL_NODES: readonly NodeSpec[] = Object.freeze([
   sparkleNode,
   paletteMapNode,
   paletteCycleNode,
+  ditherNode,
+  skyNode,
+  cumulusNode,
+  ridgeNode,
+  treelineNode,
+  celestialNode,
+  godRaysNode,
+  rimLightNode,
+  reflectNode,
+  bloomNode,
+  chromaticAberrationNode,
+  vignetteNode,
+  colorAdjustNode,
 ]);
 
 export const PALETTE_NATIVE_NODE_TYPES: ReadonlySet<string> = new Set([
   "colorize",
   "paletteMap",
   "paletteCycle",
+  "dither",
+  "sky",
+  "celestial",
 ]);
 
 export const NODE_REGISTRY: ReadonlyMap<string, NodeSpec> = new Map(
@@ -89,6 +117,15 @@ export function describeNode(spec: NodeSpec) {
   } else if (spec.type === "paletteCycle") {
     paletteBehavior =
       "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette for cyclic index rotation (no default luminance mapping).";
+  } else if (spec.type === "dither") {
+    paletteBehavior =
+      "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette for screentone/ordered dithering in luminance or palette colorMode (no extra post-stepped remap).";
+  } else if (spec.type === "sky") {
+    paletteBehavior =
+      "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette for zenith-to-horizon sky gradient interpolation (smooth, dither, or stepped; no extra post-stepped remap).";
+  } else if (spec.type === "celestial") {
+    paletteBehavior =
+      "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette for rendering the sun/moon disc and stepped concentric halo rings (no extra post-stepped remap).";
   } else {
     paletteBehavior =
       "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) applies one default stepped luminance mapping (gamma=1) to this node's output while preserving alpha; omitted keeps original output unchanged.";

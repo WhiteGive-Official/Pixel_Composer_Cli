@@ -94,6 +94,22 @@ export const transformNode: NodeSpec = {
       description: "Normalized pivot Y coordinate (0.5 = center).",
     },
     {
+      name: "flipX",
+      type: "boolean",
+      default: false,
+      unit: "none",
+      animatable: false,
+      description: "Mirror horizontally around anchorX before rotation.",
+    },
+    {
+      name: "flipY",
+      type: "boolean",
+      default: false,
+      unit: "none",
+      animatable: false,
+      description: "Mirror vertically around anchorY before rotation.",
+    },
+    {
       name: "boundary",
       type: "enum",
       default: "transparent",
@@ -111,6 +127,8 @@ export const transformNode: NodeSpec = {
     const angleDeg = params.angle as number;
     const scaleX = params.scaleX as number;
     const scaleY = params.scaleY as number;
+    const flipX = params.flipX === true;
+    const flipY = params.flipY === true;
     const boundary = (params.boundary as BoundaryMode | undefined) ?? "transparent";
 
     if (
@@ -118,7 +136,9 @@ export const transformNode: NodeSpec = {
       offsetY === 0 &&
       angleDeg === 0 &&
       scaleX === 1 &&
-      scaleY === 1
+      scaleY === 1 &&
+      !flipX &&
+      !flipY
     ) {
       return new Uint8Array(src);
     }
@@ -132,6 +152,8 @@ export const transformNode: NodeSpec = {
     const rad = angleDeg * DEG_TO_RAD;
     const cosA = Math.cos(rad);
     const sinA = Math.sin(rad);
+    const signedScaleX = flipX ? -scaleX : scaleX;
+    const signedScaleY = flipY ? -scaleY : scaleY;
 
     for (let y = 0; y < height; y++) {
       const ry = y - ay - ty;
@@ -140,8 +162,8 @@ export const transformNode: NodeSpec = {
         // Inverse of CW rotation: [cos, sin; -sin, cos]
         const dx = rx * cosA + ry * sinA;
         const dy = -rx * sinA + ry * cosA;
-        const rawX = Math.round(dx / scaleX + ax);
-        const rawY = Math.round(dy / scaleY + ay);
+        const rawX = Math.round(dx / signedScaleX + ax);
+        const rawY = Math.round(dy / signedScaleY + ay);
         const sx = sampleCoord(rawX, width, boundary);
         const sy = sampleCoord(rawY, height, boundary);
         if (sx < 0 || sy < 0) continue;

@@ -410,9 +410,22 @@ const STATIC_SAFE_NODE_TYPES: ReadonlySet<string> = new Set([
   "levels",
   "gradient",
   "paletteMap",
+  "dither",
+  "sky",
+  "celestial",
+  "godRays",
+  "rimLight",
+  "bloom",
+  "chromaticAberration",
+  "vignette",
+  "colorAdjust",
   // Conditionally static (checked individually below):
   "fractalNoise",
   "cellular",
+  "cumulus",
+  "ridge",
+  "treeline",
+  "reflect",
 ]);
 
 function isNodeParamAnimated(node: ParsedGraphNode): boolean {
@@ -448,10 +461,22 @@ function isNodeSelfStatic(node: ParsedGraphNode): boolean {
     if (loop || flowX !== 0 || flowY !== 0) {
       return false;
     }
-  } else if (node.type === "fractalNoise") {
+  } else if (node.type === "fractalNoise" || node.type === "cumulus") {
     const flowX = getStaticParamNumber(node, "flowX");
     const flowY = getStaticParamNumber(node, "flowY");
     if (flowX !== 0 || flowY !== 0) {
+      return false;
+    }
+  } else if (node.type === "ridge" || node.type === "treeline") {
+    const flowX = getStaticParamNumber(node, "flowX");
+    if (flowX !== 0) {
+      return false;
+    }
+  } else if (node.type === "reflect") {
+    const waveSpeed = getStaticParamNumber(node, "waveSpeed");
+    const waveAmp = getStaticParamNumber(node, "waveAmp");
+    const glintStrength = getStaticParamNumber(node, "glintStrength");
+    if (waveSpeed !== 0 && (waveAmp > 0 || glintStrength > 0)) {
       return false;
     }
   }
