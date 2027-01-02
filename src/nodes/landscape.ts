@@ -145,6 +145,92 @@ function worleyBillow2D(
   return clamp01(1 - Math.sqrt(minDistSq));
 }
 
+function smoothMax(a: number, b: number, k: number): number {
+  if (k <= 0) return a > b ? a : b;
+  const diff = Math.abs(a - b);
+  const h = diff < k ? (k - diff) / k : 0;
+  return (a > b ? a : b) + h * h * k * 0.25;
+}
+
+interface CloudPuff {
+  readonly cx: number;
+  readonly cy: number;
+  readonly rx: number;
+  readonly ry: number;
+  readonly zAmp: number;
+  readonly zBias: number;
+}
+
+function sampleBilinearFloat(
+  buf: Float32Array,
+  width: number,
+  height: number,
+  fx: number,
+  fy: number,
+): number {
+  const cx = fx < 0 ? 0 : fx >= width - 1 ? width - 1.0001 : fx;
+  const cy = fy < 0 ? 0 : fy >= height - 1 ? height - 1.0001 : fy;
+  const x0 = Math.floor(cx);
+  const y0 = Math.floor(cy);
+  const x1 = x0 + 1 < width ? x0 + 1 : x0;
+  const y1 = y0 + 1 < height ? y0 + 1 : y0;
+  const tx = cx - x0;
+  const ty = cy - y0;
+  const row0 = y0 * width;
+  const row1 = y1 * width;
+  const top = buf[row0 + x0]! + (buf[row0 + x1]! - buf[row0 + x0]!) * tx;
+  const bot = buf[row1 + x0]! + (buf[row1 + x1]! - buf[row1 + x0]!) * tx;
+  return top + (bot - top) * ty;
+}
+
+function rasterizePuffs(
+  puffs: readonly CloudPuff[],
+  width: number,
+  bottomRow: number,
+  rawH: Float32Array,
+  rawM: Float32Array,
+  smoothK: number,
+  tileSpanX: number,
+): void {
+  const offsets = tileSpanX > 0 ? [-tileSpanX, 0, tileSpanX] : [0];
+  for (let i = 0; i < puffs.length; i++) {
+    const p = puffs[i]!;
+    const invRx = 1 / Math.max(1, p.rx);
+    const invRy = 1 / Math.max(1, p.ry);
+    const y0 = Math.max(0, Math.floor(p.cy - p.ry));
+    const y1 = Math.min(bottomRow, Math.ceil(p.cy + p.ry));
+    if (y0 > y1) continue;
+
+    for (let oi = 0; oi < offsets.length; oi++) {
+      const pcx = p.cx + offsets[oi]!;
+      const x0 = Math.max(0, Math.floor(pcx - p.rx));
+      const x1 = Math.min(width - 1, Math.ceil(pcx + p.rx));
+      if (x0 > x1) continue;
+
+      for (let y = y0; y <= y1; y++) {
+        const ny = (y - p.cy) * invRy;
+        const ny2 = ny * ny;
+        if (ny2 >= 1) continue;
+        const rowOff = y * width;
+        for (let x = x0; x <= x1; x++) {
+          const nx = (x - pcx) * invRx;
+          const d2 = nx * nx + ny2;
+          if (d2 >= 1) continue;
+          const dome = Math.sqrt(1 - d2);
+          const mVal = 1 - d2;
+          const hVal = p.zBias + dome * p.zAmp;
+          const idx = rowOff + x;
+          if (mVal > rawM[idx]!) {
+            rawM[idx] = mVal;
+          }
+          const curH = rawH[idx]!;
+          rawH[idx] = curH <= 0 ? hVal : smoothMax(curH, hVal, smoothK);
+        }
+      }
+    }
+  }
+}
+
 export const skyNode: NodeSpec = {
   type: "sky",
   summary:
@@ -370,18 +456,18 @@ export const skyNode: NodeSpec = {
 export const cumulusNode: NodeSpec = {
   type: "cumulus",
   summary:
-    "Generate sculpted volumetric pixel-art cumulus clouds (bottom-grounded banks, detached flat-bottomed floating puffs, swept diagonal ribbons, or parted storm clouds with underside lighting) and seamless looping.",
+    "Generate sculpted volumetric pixel-art cumulus clouds (bottom-grounded banks, detached flat-bottomed floating puffs, swept diagonal ribbons, parted clouds, towering storm clouds, or anime cauliflower domes) with optional horizon underlight and seamless looping.",
   inputs: [],
   params: [
     {
       name: "shape",
       type: "enum",
       default: "bank",
-      values: ["bank", "floating", "ribbon", "parted"],
+      values: ["bank", "floating", "ribbon", "parted", "storm", "cauliflower"],
       unit: "none",
       animatable: false,
       description:
-        "bank = full bottom-grounded cumulus wall; floating = detached flat-bottomed cumulus puffs; ribbon = swept diagonal sunset/night cloud banners; parted = towering twin storm clouds parted around sunGapX with glowing undersides.",
+        "bank = full bottom-grounded cumulus wall; floating = detached flat-bottomed cumulus puffs; ribbon = swept diagonal sunset/night cloud banners; parted = SDF parted clouds; storm = monumental multi-tier volumetric parted storm clouds with 3D self-shadowed domes; cauliflower = towering sculptural anime cumulus formations.",
     },
     {
       name: "baseY",
@@ -502,6 +588,17 @@ export const cumulusNode: NodeSpec = {
       unit: "factor",
       animatable: true,
       description: "Thickness of the sunlit backlit cloud rim relative to puff scale.",
+    },
+    {
+      name: "underlight",
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description:
+        "Warm radiant bounce illumination from the glowing horizon onto downward-facing cloud bellies and low overhangs.",
     },
     {
       name: "contrast",
@@ -639,6 +736,7 @@ export const cumulusNode: NodeSpec = {
     const lightPx = (params.lightX as number) * Math.max(1, width - 1);
     const lightPy = (params.lightY as number) * Math.max(1, height - 1);
     const rimWidth = params.rimWidth as number;
+    const underlight = (params.underlight as number | undefined) ?? 0;
     const contrast = params.contrast as number;
     const sunGapPx = (params.sunGapX as number) * Math.max(1, width - 1);
     const sunGapPy = (params.sunGapY as number) * Math.max(1, height - 1);
@@ -673,6 +771,574 @@ export const cumulusNode: NodeSpec = {
     const bottomRow = Math.min(height - 1, Math.round(bottomY * (height - 1)));
     const invW = width > 1 ? 1 / (width - 1) : 0;
     const bankHeightPx = Math.max(4, bankHeight * height);
+
+    // Sculptural 3D puff-dome heightfield renderer for "storm" and "cauliflower" modes
+    if (shape === "storm" || shape === "cauliflower") {
+      const puffs: CloudPuff[] = [];
+      const TAU = Math.PI * 2;
+      const isAnimated = flowX !== 0 || flowY !== 0;
+      const tileSpanX =
+        shape === "cauliflower" && loop && flowX !== 0
+          ? Math.max(width, Math.round(period * puffScale * 2))
+          : 0;
+
+      const driftCyclesX = loop ? Math.round(flowX) : 0;
+      const driftCyclesY = loop ? Math.round(flowY) : 0;
+      const stormAngX = loop ? phase * TAU * driftCyclesX : ctx.frameIndex * 0.14 * flowX;
+      const stormAngY = loop ? phase * TAU * driftCyclesY : ctx.frameIndex * 0.14 * flowY;
+
+      const addPuff = (
+        cx: number,
+        cy: number,
+        rx: number,
+        ry: number,
+        zAmp: number,
+        zBias: number,
+        idxSeed: number,
+      ): void => {
+        let px = cx + offsetX;
+        let py = cy + offsetY;
+        if (isAnimated) {
+          if (shape === "storm") {
+            const pPhase = hash1D(idxSeed, baseSeed ^ 0x41c64e6d) * TAU;
+            const swayAmp = Math.max(1.0, Math.min(puffScale * 0.11, 3.4));
+            if (flowX !== 0) {
+              px += Math.sin(stormAngX + pPhase) * swayAmp;
+            }
+            if (flowY !== 0) {
+              py += Math.cos(stormAngY + pPhase * 1.3) * swayAmp * 0.6;
+            }
+          } else {
+            if (tileSpanX > 0) {
+              px = wrapMod(px + driftCyclesX * tileSpanX * phase, tileSpanX);
+            } else {
+              px += flowX * ctx.frameIndex;
+            }
+            py += loop
+              ? Math.sin(phase * TAU * driftCyclesY + idxSeed * 0.7) * Math.min(puffScale * 0.25, 6)
+              : flowY * ctx.frameIndex;
+          }
+        }
+        puffs.push({ cx: px, cy: py, rx, ry, zAmp, zBias });
+      };
+
+      const spinePx = baseY * height;
+      const pScale = Math.max(8, puffScale);
+      let pid = 1;
+
+      if (shape === "storm") {
+        // Twin monumental parted cumulonimbus wings framing an open V-shaped sunset sky valley
+        const gapHalfPx = Math.max(
+          width * 0.055,
+          (sunGapRadPx > 0 ? sunGapRadPx : shortSide * 0.24) * 0.56,
+        );
+        const covFill = 0.65 + coverage * 0.55;
+        const leftTilt = slope * height * 0.16;
+        const rightTilt = -slope * height * 0.18;
+
+        // Helper: exact V-valley canyon wall profiles guaranteeing an open sweeping sky arch up to y = 0
+        const leftWallX = (yPx: number): number => {
+          const v = clamp01(yPx / Math.max(1, spinePx));
+          // Sweeping upper-left curve opening generously at top, bold overhanging mid-cleft, lifting left near horizon
+          const openTop = Math.pow(1 - v, 1.55) * gapHalfPx * 1.15;
+          const shoulderBow = Math.sin(v * Math.PI * 0.92) * gapHalfPx * 0.78;
+          const horizonSweep = Math.pow(v, 2.0) * gapHalfPx * 0.92;
+          return sunGapPx - gapHalfPx * 0.92 - openTop + shoulderBow - horizonSweep;
+        };
+        const rightWallX = (yPx: number): number => {
+          const v = clamp01(yPx / Math.max(1, spinePx));
+          // Monumental diagonal right storm wall sweeping cleanly up-right from the cleft to top-right sky
+          const diagOpenTop = Math.pow(1 - v, 1.18) * gapHalfPx * 2.25;
+          const shoulderBow = Math.sin(v * Math.PI * 0.85) * gapHalfPx * 0.24;
+          return sunGapPx + gapHalfPx * 0.58 + diagOpenTop - shoulderBow;
+        };
+
+        // Left wing: sweeping dark storm bank overhanging upper-left sky with scalloped golden belly
+        const leftCols = Math.max(6, Math.round((sunGapPx / (pScale * 0.85)) * covFill));
+        for (let tier = 0; tier < 3; tier++) {
+          const tierFrac = tier / 2; // 0 = upper deep body, 1 = sweeping mid cloud ridge, 2 = lower scalloped overhang
+          const count = Math.round(leftCols * (tier === 2 ? 1.25 : 1.05));
+          for (let i = 0; i <= count; i++) {
+            const u = i / Math.max(1, count);
+            const h1 = hash1D(pid++, baseSeed);
+            const h2 = hash1D(pid++, baseSeed ^ 0x9e3779b9);
+            const h3 = hash1D(pid++, baseSeed ^ 0x7f4a7c15);
+
+            // Graceful hanging belly: lower on left/mid-left, rising smoothly toward the sun gap
+            const yTop = -pScale * 0.65 + leftTilt * 0.3;
+            const bellyCurve = Math.sin(u * Math.PI * 0.88 + 0.18);
+            const yBelly =
+              spinePx +
+              leftTilt * (1 - u) -
+              (1 - coverage) * bankHeightPx * 0.36 -
+              Math.pow(u, 1.55) * bankHeightPx * 0.18 -
+              (1 - bellyCurve) * pScale * 0.32;
+            const py =
+              yTop +
+              (yBelly - yTop) * (tierFrac * 0.86 + 0.08) +
+              (h2 - 0.5) * pScale * (tier === 2 ? 0.38 : 0.65);
+
+            const maxAllowedX = leftWallX(py) - pScale * (tier === 0 ? 0.95 : tier === 1 ? 0.62 : 0.38);
+            const minX = -pScale * 0.9;
+            if (maxAllowedX <= minX + 4) continue;
+            const px = minX + u * (maxAllowedX - minX) + (h1 - 0.5) * pScale * 0.34;
+
+            const radScale =
+              tier === 0 ? 2.1 + h3 * 0.55 : tier === 1 ? 1.42 + h3 * 0.42 : 0.84 + h3 * 0.36;
+            const rx = Math.min(pScale * radScale * 1.22, Math.max(pScale * 0.48, (leftWallX(py) - px) * 0.96));
+            const ry = pScale * radScale * (0.94 + h2 * 0.18);
+            const zBias = tier * pScale * 0.32 + (1 - u) * pScale * 0.15;
+            addPuff(px, py, rx, ry, pScale * radScale * 0.78, zBias, pid);
+          }
+        }
+
+        // Left cleft-rim & lower-belly crisp cauliflower curls
+        const leftRimCount = Math.max(10, Math.round(bankHeightPx / (pScale * 0.3)));
+        for (let i = 0; i < leftRimCount; i++) {
+          const v = i / Math.max(1, leftRimCount - 1);
+          const h1 = hash1D(pid++, baseSeed ^ 0x517cc1b7);
+          const h2 = hash1D(pid++, baseSeed ^ 0x2c1b3c6d);
+          const py = -pScale * 0.1 + v * (spinePx - pScale * 0.35);
+          const r = pScale * (0.38 + h2 * 0.34) * (0.76 + 0.38 * billow);
+          const px = leftWallX(py) - r * 0.68 + (h1 - 0.5) * pScale * 0.28;
+          addPuff(px, py, r * 1.1, r * 0.94, r * 0.92, pScale * 0.64, pid);
+        }
+
+        // Right wing: monumental diagonal storm cloud soaring upward from cleft to top-right
+        const rightSpan = Math.max(pScale * 2, width - sunGapPx + pScale);
+        const rightCols = Math.max(6, Math.round((rightSpan / (pScale * 0.85)) * covFill));
+
+        for (let tier = 0; tier < 3; tier++) {
+          const tierFrac = tier / 2;
+          const count = Math.round(rightCols * (tier === 2 ? 1.25 : 1.05));
+          for (let i = 0; i <= count; i++) {
+            const u = i / Math.max(1, count);
+            const h1 = hash1D(pid++, baseSeed ^ 0x13579bdf);
+            const h2 = hash1D(pid++, baseSeed ^ 0x2468ace0);
+            const h3 = hash1D(pid++, baseSeed ^ 0x369cf258);
+
+            // Sweeping diagonal cloud ceiling climbing toward upper-right sky
+            const diagLift = Math.pow(u, 0.9) * bankHeightPx * (0.38 - slope * 0.24);
+            const yTop = -pScale * 0.55 + rightTilt * 0.3 + (1 - u) * bankHeightPx * 0.32;
+            const yBelly =
+              spinePx +
+              rightTilt * u -
+              (1 - coverage) * bankHeightPx * 0.3 -
+              diagLift * (tier === 2 ? 0.12 : 0.26);
+            const py =
+              yTop +
+              (yBelly - yTop) * (tierFrac * 0.86 + 0.08) +
+              (h2 - 0.5) * pScale * (tier === 2 ? 0.36 : 0.62);
+
+            const minAllowedX = rightWallX(py) + pScale * (tier === 0 ? 0.92 : tier === 1 ? 0.58 : 0.34);
+            const maxX = width + pScale * 0.95;
+            if (minAllowedX >= maxX - 4) continue;
+            const px = minAllowedX + u * (maxX - minAllowedX) + (h1 - 0.5) * pScale * 0.34;
+
+            const radScale =
+              tier === 0 ? 2.12 + h3 * 0.55 : tier === 1 ? 1.44 + h3 * 0.44 : 0.84 + h3 * 0.36;
+            const rx = Math.min(pScale * radScale * 1.22, Math.max(pScale * 0.48, (px - rightWallX(py)) * 0.96));
+            const ry = pScale * radScale * (0.94 + h2 * 0.18);
+            const zBias = tier * pScale * 0.34 + u * pScale * 0.16;
+            addPuff(px, py, rx, ry, pScale * radScale * 0.8, zBias, pid);
+          }
+        }
+
+        // Right cleft-rim cauliflower domes catching golden light from the sun gap
+        const rightRimCount = Math.max(11, Math.round(bankHeightPx / (pScale * 0.28)));
+        for (let i = 0; i < rightRimCount; i++) {
+          const v = i / Math.max(1, rightRimCount - 1);
+          const h1 = hash1D(pid++, baseSeed ^ 0x6a09e667);
+          const h2 = hash1D(pid++, baseSeed ^ 0xbb67ae85);
+          const py = -pScale * 0.1 + v * (spinePx + pScale * 0.08);
+          const r = pScale * (0.4 + h2 * 0.36) * (0.76 + 0.38 * billow);
+          const px = rightWallX(py) + r * 0.68 + (h1 - 0.5) * pScale * 0.28;
+          addPuff(px, py, r * 1.12, r * 0.94, r * 0.94, pScale * 0.66, pid);
+        }
+
+        // Sweeping luminous low sunlit horizon cloud shelf on the right flank (rising diagonally right)
+        if (internalLobes > 0.1) {
+          const shelfCount = Math.max(7, Math.round((rightSpan / pScale) * 1.05));
+          for (let i = 0; i < shelfCount; i++) {
+            const u = i / Math.max(1, shelfCount - 1);
+            const h1 = hash1D(pid++, baseSeed ^ 0x3c6ef372);
+            const h2 = hash1D(pid++, baseSeed ^ 0xa54ff53a);
+            const px =
+              sunGapPx +
+              gapHalfPx * 0.85 +
+              u * (width - sunGapPx - gapHalfPx * 0.35) +
+              (h1 - 0.5) * pScale * 0.38;
+            const py =
+              bottomRow -
+              pScale * (0.38 + Math.pow(u, 0.95) * 1.35 + h2 * 0.32) * clamp01(0.48 + internalLobes * 0.52);
+            const rx = pScale * (0.95 + h1 * 0.58);
+            const ry = pScale * (0.44 + h2 * 0.28);
+            addPuff(px, py, rx, ry, pScale * 0.58, pScale * 1.05, pid);
+          }
+        }
+      } else {
+        // "cauliflower": Towering sculptural anime/Ghibli cumulus columns rising from baseY
+        const spanW = tileSpanX > 0 ? tileSpanX : width + pScale * 2;
+        const towerCount = Math.max(2, Math.round((spanW / (pScale * 4.2)) * (0.55 + coverage * 0.8)));
+
+        for (let t = 0; t < towerCount; t++) {
+          const uTower = (t + 0.5) / towerCount;
+          const hA = hash1D(pid++, baseSeed);
+          const hB = hash1D(pid++, baseSeed ^ 0x85ebca6b);
+          const hC = hash1D(pid++, baseSeed ^ 0xc2b2ae35);
+          const towerCx =
+            (tileSpanX > 0 ? uTower * tileSpanX : -pScale * 0.4 + uTower * (width + pScale * 0.8)) +
+            (hA - 0.5) * pScale * 1.4;
+          const nxTower = clamp01(towerCx * invW);
+          const towerBaseY = Math.min(
+            bottomRow,
+            (baseY + slope * (nxTower - 0.5)) * height + (hB - 0.5) * pScale * 0.35,
+          );
+          const towerH = bankHeightPx * (0.52 + hC * 0.65) * (0.55 + coverage * 0.65);
+
+          // Skip towers falling right inside a carved sun gap
+          if (sunGapRadPx > 0 && Math.hypot(towerCx - sunGapPx, towerBaseY - towerH * 0.5 - sunGapPy) < sunGapRadPx * 0.72) {
+            continue;
+          }
+
+          // Stacked pyramidal cauliflower tiers: wide base -> billowing shoulders -> crisp crown
+          const layers = 4;
+          for (let lv = 0; lv < layers; lv++) {
+            const lf = lv / (layers - 1); // 0 = base, 1 = summit crown
+            const puffsInLayer = Math.max(2, Math.round((1.15 - lf * 0.68) * 5.2));
+            const spreadX = pScale * (2.6 - lf * 1.75) * (0.72 + coverage * 0.45);
+            const layerY = towerBaseY - lf * towerH * 0.86;
+            for (let j = 0; j < puffsInLayer; j++) {
+              const f = puffsInLayer === 1 ? 0 : (j / (puffsInLayer - 1)) * 2 - 1;
+              const j1 = hash1D(pid++, baseSeed ^ 0x1b873593);
+              const j2 = hash1D(pid++, baseSeed ^ 0x27d4eb2f);
+              const j3 = hash1D(pid++, baseSeed ^ 0x165667b1);
+              const px = towerCx + f * spreadX + (j1 - 0.5) * pScale * 0.65;
+              const py = layerY - (1 - Math.abs(f)) * pScale * 0.42 + (j2 - 0.5) * pScale * 0.48;
+              if (sunGapRadPx > 0 && Math.hypot(px - sunGapPx, py - sunGapPy) < sunGapRadPx * 0.85) {
+                continue;
+              }
+              const r = pScale * (1.28 - lf * 0.56) * (0.75 + j3 * 0.5);
+              const rx = r * (1.16 - lf * 0.16);
+              const ry = r * (0.86 + lf * 0.14);
+              const zBias = (1 - Math.abs(f) * 0.4) * pScale * 0.35 + lv * pScale * 0.2;
+              addPuff(px, py, rx, ry, r * 0.95, zBias, pid);
+            }
+          }
+        }
+      }
+
+      // Pass 1: Fast bounding-box smooth-max rasterization of 3D puff heightfield & coverage mask
+      const rawH = new Float32Array(width * height);
+      const rawM = new Float32Array(width * height);
+      const smoothK = pScale * 0.42;
+      rasterizePuffs(puffs, width, bottomRow, rawH, rawM, smoothK, tileSpanX);
+
+      // Pass 2: Apply gentle periodic organic curl-warp so puff contours feel hand-painted
+      // (no high-frequency Worley grain inside heightBuf — keeps broad painterly shading planes!)
+      const heightBuf = new Float32Array(width * height);
+      const maskBuf = new Float32Array(width * height);
+      const warpScale = Math.max(12, pScale * 1.45);
+      const invWarpScale = 1 / warpScale;
+      const warpAmpPx = pScale * (0.09 + 0.1 * billow);
+      const warpPeriod = loop ? Math.max(2, period) : 0;
+      const warpShiftX = loop ? driftCyclesX * warpPeriod * phase : (flowX * ctx.frameIndex) * invWarpScale;
+      const warpShiftY = loop ? driftCyclesY * warpPeriod * phase : (flowY * ctx.frameIndex) * invWarpScale;
+
+      for (let y = 0; y <= bottomRow; y++) {
+        const wyBase = (y + offsetY) * invWarpScale + warpShiftY;
+        const rowOff = y * width;
+        for (let x = 0; x < width; x++) {
+          const wxBase = (x + offsetX) * invWarpScale + warpShiftX;
+          const dx =
+            (fbm2D(wxBase, wyBase, warpSeedX, 2, warpPeriod, warpPeriod) - 0.5) * 2 * warpAmpPx;
+          const dy =
+            (fbm2D(wxBase + 3.7, wyBase - 2.1, warpSeedY, 2, warpPeriod, warpPeriod) - 0.5) *
+            2 *
+            warpAmpPx;
+          const sx = x + dx;
+          const sy = y + dy;
+          let mVal = sampleBilinearFloat(rawM, width, bottomRow + 1, sx, sy);
+          let hVal = sampleBilinearFloat(rawH, width, bottomRow + 1, sx, sy);
+
+          // Optional crisp sun-gap carving on cauliflower mode
+          if (shape === "cauliflower" && sunGapRadPx > 0) {
+            const gDist = Math.hypot(x - sunGapPx, y - sunGapPy);
+            if (gDist < sunGapRadPx) {
+              const carve = clamp01((sunGapRadPx - gDist) / Math.max(4, pScale * 0.45));
+              mVal = Math.max(0, mVal - carve * 1.1);
+              if (mVal <= 0.01) hVal = 0;
+            }
+          }
+
+          maskBuf[rowOff + x] = mVal;
+          heightBuf[rowOff + x] = hVal;
+        }
+      }
+
+      // Pass 2.5: Fast 2-pass Chamfer distance transform from outer cloud silhouette (exact pixel depth!)
+      const maskThresh = 0.14;
+      const edgeDist = new Float32Array(width * (bottomRow + 1));
+      const maxDist = 1000;
+      for (let y = 0; y <= bottomRow; y++) {
+        const rowOff = y * width;
+        for (let x = 0; x < width; x++) {
+          if (maskBuf[rowOff + x]! < maskThresh) {
+            edgeDist[rowOff + x] = 0;
+          } else if (y === 0) {
+            // Top frame edge is deep interior of towering storm clouds, not an exposed sky edge
+            edgeDist[rowOff + x] = shape === "storm" ? pScale * 2.2 : 1;
+          } else if (x === 0 || x === width - 1) {
+            edgeDist[rowOff + x] = shape === "storm" ? pScale * 1.8 : 1;
+          } else {
+            let best = maxDist;
+            const dL = edgeDist[rowOff + x - 1]! + 1;
+            const dU = edgeDist[(y - 1) * width + x]! + 1;
+            const dUL = edgeDist[(y - 1) * width + x - 1]! + 1.414;
+            if (dL < best) best = dL;
+            if (dU < best) best = dU;
+            if (dUL < best) best = dUL;
+            edgeDist[rowOff + x] = best;
+          }
+        }
+      }
+      for (let y = bottomRow; y >= 0; y--) {
+        const rowOff = y * width;
+        for (let x = width - 1; x >= 0; x--) {
+          const cur = edgeDist[rowOff + x]!;
+          if (cur === 0) continue;
+          let best = cur;
+          if (x + 1 < width) {
+            const dR = edgeDist[rowOff + x + 1]! + 1;
+            if (dR < best) best = dR;
+          }
+          if (y + 1 <= bottomRow) {
+            const dD = edgeDist[(y + 1) * width + x]! + 1;
+            if (dD < best) best = dD;
+            if (x + 1 < width) {
+              const dDR = edgeDist[(y + 1) * width + x + 1]! + 1.414;
+              if (dDR < best) best = dDR;
+            }
+            if (x - 1 >= 0) {
+              const dDL = edgeDist[(y + 1) * width + x - 1]! + 1.414;
+              if (dDL < best) best = dDL;
+            }
+          }
+          edgeDist[rowOff + x] = best;
+        }
+      }
+
+      // Pass 3: Cohesive painterly cloud planes — broad smooth cool interior + crisp sunlit rims & warm undersides
+      const softBand = edgeSoftness > 0 ? Math.max(0.05, edgeSoftness * 0.24) : 0;
+      const normStep = Math.max(4, Math.round(pScale * 0.22));
+      const rimBandPx = Math.max(4, rimWidth * pScale * 0.95);
+      const bumpStrength = 0.95;
+      const lightZ = shortSide * 0.52;
+
+      for (let y = 0; y <= bottomRow; y++) {
+        const yU = Math.max(0, y - normStep);
+        const yD = Math.min(bottomRow, y + normStep);
+        const rowOff = y * width;
+        for (let x = 0; x < width; x++) {
+          const idx = rowOff + x;
+          const m = maskBuf[idx]!;
+          if (m < maskThresh - softBand) continue;
+
+          const alphaNorm =
+            softBand <= 0 ? 1 : m >= maskThresh ? 1 : clamp01((m - (maskThresh - softBand)) / softBand);
+          const alphaByte = unitToByte(alphaNorm);
+          if (alphaByte === 0) continue;
+
+          const o = idx * 4;
+          if (outputMode === "mask") {
+            out[o] = 255;
+            out[o + 1] = 255;
+            out[o + 2] = 255;
+            out[o + 3] = alphaByte;
+            continue;
+          }
+
+          const dIn = edgeDist[idx]!;
+          const hHere = heightBuf[idx]!;
+          if (outputMode === "depth") {
+            const dep = clamp01(dIn / Math.max(6, pScale * 2.2));
+            const b = unitToByte(dep);
+            out[o] = b;
+            out[o + 1] = b;
+            out[o + 2] = b;
+            out[o + 3] = alphaByte;
+            continue;
+          }
+
+          // Broad smooth surface normal from low-frequency dome curvature + silhouette edge gradient
+          const xL = Math.max(0, x - normStep);
+          const xR = Math.min(width - 1, x + normStep);
+          const hx = (heightBuf[rowOff + xR]! - heightBuf[rowOff + xL]!) / Math.max(1, xR - xL);
+          const hy = (heightBuf[yD * width + x]! - heightBuf[yU * width + x]!) / Math.max(1, yD - yU);
+          // Outward silhouette normal from edgeDist gradient (points FROM cloud TOWARD open sky)
+          const ex = (edgeDist[rowOff + xL]! - edgeDist[rowOff + xR]!) / Math.max(1, xR - xL);
+          const ey = (edgeDist[yU * width + x]! - edgeDist[yD * width + x]!) / Math.max(1, yD - yU);
+          const eLen = Math.max(1e-4, Math.hypot(ex, ey));
+          const enx = ex / eLen;
+          const eny = ey / eLen;
+
+          const nxRaw = -hx * bumpStrength;
+          const nyRaw = -hy * bumpStrength;
+          const nzRaw = 1;
+          const nLen = Math.hypot(nxRaw, nyRaw, nzRaw);
+          const nx = nxRaw / nLen;
+          const ny = nyRaw / nLen;
+          const nz = nzRaw / nLen;
+
+          // Light vector toward (lightX, lightY)
+          const ldx = lightPx - x;
+          const ldy = lightPy - y;
+          const lLen2D = Math.max(1e-4, Math.hypot(ldx, ldy));
+          const lx2d = ldx / lLen2D;
+          const ly2d = ldy / lLen2D;
+          const lLen3D = Math.hypot(ldx, ldy, lightZ);
+          const lx = ldx / lLen3D;
+          const ly = ldy / lLen3D;
+          const lz = lightZ / lLen3D;
+
+          const ndotl = clamp01(nx * lx + ny * ly + nz * lz * 0.5 + 0.16);
+          const edgeSunDot = enx * lx2d + eny * ly2d;
+          const edgeSunFacing = clamp01(edgeSunDot * 0.72 + 0.34);
+
+          // Multi-ray fanned march toward the sun to measure smooth distance to sunlit opening (zero vertical streaks!)
+          const maxRay = Math.max(rimBandPx * 2.4, pScale * 1.18);
+          const sunRayDirs: readonly [number, number][] = [
+            [lx2d, ly2d],
+            [lx2d * 0.92 - ly2d * 0.38, ly2d * 0.92 + lx2d * 0.38],
+            [lx2d * 0.92 + ly2d * 0.38, ly2d * 0.92 - lx2d * 0.38],
+          ];
+          let sunRayAccum = 0;
+          const raySteps = 7;
+          for (let rd = 0; rd < sunRayDirs.length; rd++) {
+            const rdx = sunRayDirs[rd]![0];
+            const rdy = sunRayDirs[rd]![1];
+            let hitDist = maxRay;
+            for (let rs = 1; rs <= raySteps; rs++) {
+              const dist = (rs / raySteps) * maxRay;
+              const rx = Math.round(x + rdx * dist);
+              const ry = Math.round(y + rdy * dist);
+              if (rx < 0 || rx >= width || ry < 0 || ry > bottomRow) {
+                if (ry > bottomRow) {
+                  hitDist = dist;
+                }
+                break;
+              }
+              if (maskBuf[ry * width + rx]! < maskThresh) {
+                hitDist = dist;
+                break;
+              }
+            }
+            sunRayAccum += clamp01(1 - hitDist / Math.max(3, rimBandPx * 1.72));
+          }
+          const sunRimFrac = sunRayAccum / sunRayDirs.length;
+          const rimGlow = Math.pow(sunRimFrac, 1.15) * (0.44 + 0.56 * edgeSunFacing);
+
+          // Multi-ray fanned downward march + edgeDist blend for buttery smooth scalloped golden undersides!
+          const maxUnderRay = Math.max(rimBandPx * 2.3, pScale * 1.38);
+          const underDirs: readonly [number, number][] = [
+            [-0.42, 0.91],
+            [0, 1],
+            [0.42, 0.91],
+          ];
+          let underAccum = 0;
+          for (let ud = 0; ud < underDirs.length; ud++) {
+            const udx = underDirs[ud]![0];
+            const udy = underDirs[ud]![1];
+            let hitDist = maxUnderRay;
+            for (let rs = 1; rs <= 6; rs++) {
+              const dist = (rs / 6) * maxUnderRay;
+              const rx = Math.max(0, Math.min(width - 1, Math.round(x + udx * dist)));
+              const ry = Math.round(y + udy * dist);
+              if (ry > bottomRow || maskBuf[ry * width + rx]! < maskThresh) {
+                hitDist = dist;
+                break;
+              }
+            }
+            underAccum += clamp01(1 - hitDist / maxUnderRay);
+          }
+          const bellyProx =
+            (underAccum / underDirs.length) * 0.75 +
+            clamp01(1 - dIn / Math.max(4, maxUnderRay * 0.72)) * 0.25;
+          const horizBand = clamp01(1 - (bottomRow - y) / Math.max(18, bankHeightPx * 0.96));
+          const underBounce =
+            underlight > 0
+              ? underlight *
+                Math.pow(bellyProx, 1.12) *
+                (0.38 + 0.62 * horizBand) *
+                (0.45 + 0.55 * clamp01(eny * 0.85 + 0.32))
+              : 0;
+
+          if (outputMode === "rim") {
+            const rVal = clamp01(rimGlow * 1.15 + underBounce * 0.72);
+            if (rVal <= 0.02) continue;
+            const b = unitToByte(rVal);
+            out[o] = b;
+            out[o + 1] = b;
+            out[o + 2] = b;
+            out[o + 3] = unitToByte(rVal * alphaNorm);
+            continue;
+          }
+
+          let baseShade: number;
+          if (shape === "storm") {
+            // Painterly storm cloud hierarchy (Reference #8):
+            // 1. Deep interior sculpted into 3-4 lush sweeping slate-blue billow folds (0.04 .. 0.46)
+            //    using large dome terraces + diagonal billowing wave bands (zero speckled spots!)
+            // 2. Exposed sun-facing cleft edges & scalloped horizon-facing bellies climb smoothly into warm gold (0.50 .. 0.98)
+            const vertGrad = clamp01(y / Math.max(1, bottomRow));
+            const sideSign = x < sunGapPx ? 1 : -1;
+            const diagU = (x + offsetX) / Math.max(22, pScale * 1.9) + (y * 0.015 * sideSign);
+            const diagV = (y + offsetY) / Math.max(18, pScale * 1.55) - (x * 0.008 * sideSign);
+            const macroFold = fbm2D(diagU, diagV, lobeSeed, 2, 0, 0);
+            // Sweeping diagonal cloud-shelf bands inside the storm body (like painterly curved ridges)
+            const shelfWave =
+              Math.sin(diagV * 3.1 + macroFold * 3.8 + (sideSign > 0 ? 0.6 : -0.4)) * 0.5 + 0.5;
+            const domeSlope = clamp01(0.5 + (nx * -sideSign * 0.35 - ny * 0.55));
+            const interiorPlane = clamp01(
+              0.04 +
+                domeSlope * 0.24 +
+                shelfWave * 0.19 * (0.45 + 0.55 * internalLobes) +
+                (1 - vertGrad) * 0.09 +
+                clamp01(1 - dIn / Math.max(14, pScale * 2.1)) * 0.08 -
+                (1 - macroFold) * 0.08,
+            );
+            // Keep interior strictly in cool slate-blue bands (< 0.47); warm gold comes purely from rim + underside!
+            const coolInterior = Math.min(0.47, interiorPlane);
+            const warmLift =
+              rimGlow * 0.56 +
+              underBounce * 0.56 +
+              clamp01(sunRimFrac * bellyProx) * 0.2;
+            baseShade = clamp01(coolInterior + warmLift);
+          } else {
+            // "cauliflower": Crisp bright anime/Ghibli sunlit domes + broad cool shadow pockets
+            const distFalloff = clamp01(1 - lLen2D / (Math.max(width, height) * 1.45));
+            const shadowOcc = clamp01((1 - sunRimFrac) * 0.85);
+            const domeLit = ndotl * (1 - shadowOcc * 0.52);
+            baseShade = clamp01(
+              0.08 +
+                domeLit * 0.58 +
+                rimGlow * 0.42 +
+                underBounce * 0.36 +
+                distFalloff * 0.08,
+            );
+          }
+
+          const lum = clamp01((baseShade - 0.5) * contrast + 0.5);
+          const b = unitToByte(lum);
+          out[o] = b;
+          out[o + 1] = b;
+          out[o + 2] = b;
+          out[o + 3] = alphaByte;
+        }
+      }
+
+      return out;
+    }
 
     // Pass 1: Build scalar signed cloud density field (< 0 inside cloud, > 0 outside)
     // using a continuous 1D billowing macro dome profile + gentle isotropic 2D cauliflower puffs.
@@ -989,8 +1655,12 @@ export const cumulusNode: NodeSpec = {
         // Clean volumetric hierarchy:
         // crisp sunlit outer rim -> warm sunlit upper face + sculpted secondary crescent -> deep dark belly shadow
         const distFalloff = clamp01(1 - lLen / (Math.max(width, height) * 1.5));
+        const underBounce =
+          underlight > 0
+            ? underlight * clamp01(ny * 0.85 + 0.14) * edgeFactor * 0.45
+            : 0;
         const baseShade =
-          shape === "bank"
+          (shape === "bank"
             ? 0.08 +
               depthDecay * (0.28 + 0.38 * sunFacing) +
               rimGlow * 0.62 +
@@ -1002,7 +1672,7 @@ export const cumulusNode: NodeSpec = {
               rimGlow * 0.72 +
               lobeShade * 0.26 +
               lobeRim * 0.48 +
-              distFalloff * 0.1;
+              distFalloff * 0.1) + underBounce;
 
         const lum = clamp01((baseShade - 0.5) * contrast + 0.5);
         const b = unitToByte(lum);

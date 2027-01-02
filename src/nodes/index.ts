@@ -17,6 +17,7 @@ import { extrude2dNode } from "./extrude.ts";
 import { treelineNode } from "./foliage.ts";
 import { gradientNode } from "./gradient.ts";
 import { pngNode } from "./image.ts";
+import { landmarkNode } from "./landmark.ts";
 import { cumulusNode, ridgeNode, skyNode } from "./landscape.ts";
 import { levelsNode } from "./levels.ts";
 import { godRaysNode, normalLightNode, rimLightNode } from "./lighting.ts";
@@ -94,6 +95,7 @@ const ALL_NODES: readonly NodeSpec[] = Object.freeze([
   normalLightNode,
   causticsNode,
   blobifyNode,
+  landmarkNode,
 ]);
 
 export const PALETTE_NATIVE_NODE_TYPES: ReadonlySet<string> = new Set([
@@ -103,6 +105,7 @@ export const PALETTE_NATIVE_NODE_TYPES: ReadonlySet<string> = new Set([
   "dither",
   "sky",
   "celestial",
+  "landmark",
 ]);
 
 export const NODE_REGISTRY: ReadonlyMap<string, NodeSpec> = new Map(
@@ -137,6 +140,9 @@ export function describeNode(spec: NodeSpec) {
   } else if (spec.type === "celestial") {
     paletteBehavior =
       "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) overrides the inherited recipe palette for rendering the sun/moon disc and stepped concentric halo rings (no extra post-stepped remap).";
+  } else if (spec.type === "landmark") {
+    paletteBehavior =
+      "In colorMode='natural' (default), renders multi-material painterly RGB shifted by warmth; in colorMode='palette', maps shaded luminance onto the optional node-level or inherited recipe palette (no extra post-stepped remap).";
   } else {
     paletteBehavior =
       "Optional node-level palette (2-256 #RRGGBB colors, sibling to params) applies one default stepped luminance mapping (gamma=1) to this node's output while preserving alpha; omitted keeps original output unchanged.";

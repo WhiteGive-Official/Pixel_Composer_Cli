@@ -165,6 +165,13 @@ export const PRESET_CATALOG: readonly PresetMeta[] = Object.freeze([
     summary: "Floating faux-3D pixel rune relic using CleanEdge rotation, sine-driven levitation, posterized 2D normal lighting, 2D pixel extrusion, selective outline, and wiggling motes.",
     tags: ["rune", "relic", "extrude", "3d", "normallight", "cleanedge", "magic", "item", "sprite", "transparent", "loop", "符文", "遗物", "伪3D", "挤出", "法线光照", "悬浮", "透明", "循环"],
   },
+  {
+    name: "sunset_lighthouse",
+    path: "presets/sunset_lighthouse.json",
+    loop: true,
+    summary: "Painterly ocean sunset seascape with monumental parted storm clouds, glowing golden undersides, rocky coastal lighthouse island with keeper's cottage, gliding boat with foam wake, and glassy ocean reflection.",
+    tags: ["landscape", "scenery", "seascape", "ocean", "sunset", "lighthouse", "clouds", "storm", "boat", "island", "reflection", "painterly", "fullframe", "loop", "风景", "风景画", "海面", "夕阳", "日落", "灯塔", "风暴云", "小船", "倒影", "手绘", "循环"],
+  },
 ]);
 
 export function listPresets(): readonly PresetMeta[] {

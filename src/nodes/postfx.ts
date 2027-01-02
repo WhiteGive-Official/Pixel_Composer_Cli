@@ -250,6 +250,28 @@ export const reflectNode: NodeSpec = {
       description:
         "wavy = continuous sinusoidal water ripples; glassy = calm crystal-clear mirror reflection with subtle sparse micro-shears and crisp 1px horizontal pixel shimmer dashes.",
     },
+    {
+      name: "rippleContrast",
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description:
+        "Subtle staggered 1px horizontal wavelet trough/crest accents across the water surface for painterly pixel-art texture.",
+    },
+    {
+      name: "glintWarmth",
+      type: "number",
+      default: 0,
+      min: -1,
+      max: 1,
+      unit: "factor",
+      animatable: true,
+      description:
+        "Color temperature shift of specular water glints (<0 cool silver-blue moonlight, >0 warm golden sunset).",
+    },
   ],
   run(inputs, params, ctx) {
     const src = inputs.image!;
@@ -270,6 +292,8 @@ export const reflectNode: NodeSpec = {
     const glintWidth = params.glintWidth as number;
     const horizonLine = params.horizonLine as number;
     const rippleStyle = params.rippleStyle as string;
+    const rippleContrast = (params.rippleContrast as number | undefined) ?? 0;
+    const glintWarmth = (params.glintWarmth as number | undefined) ?? 0;
     const glassy = rippleStyle === "glassy";
 
     const horizonRow = Math.max(1, Math.min(height - 1, Math.round(horizonY * (height - 1))));
@@ -376,25 +400,38 @@ export const reflectNode: NodeSpec = {
             const cellX = Math.floor(x / dashW);
             const hCell = hash2D(cellX, depth, seed);
             const hSub = hash2D(cellX + 37, depth, seed ^ 0x9999);
+            const hPhase = hash2D(cellX + 131, depth + 59, seed ^ 0x41c64e6d);
             const inDash = (x % dashW) < Math.max(1, Math.round(dashW * (0.45 + hSub * 0.45)));
             if (inDash) {
-              const twinkle = 0.5 + 0.5 * Math.sin(phase + hCell * TAU);
+              const twinkle = 0.5 + 0.5 * Math.sin(phase + hPhase * TAU);
               const xDist = Math.abs(nx - glintX) / Math.max(0.06, glintWidth * (0.55 + 0.65 * depthNorm));
               const inColumn = xDist < 1 ? Math.pow(1 - xDist, 1.5) : 0;
               // Ambient glassy dashes across water + stronger luminous shimmer under sun/moon
               const ambientHit =
-                hCell > 0.935 - glintStrength * 0.045 && twinkle > 0.42
-                  ? clamp01(0.28 + twinkle * 0.34) * glintStrength
+                hCell > 0.945 - glintStrength * 0.035 && twinkle > 0.58
+                  ? clamp01(0.32 + (twinkle - 0.58) * 1.1) * glintStrength
                   : 0;
               const colHit =
-                inColumn > 0.15 && hCell > 0.78 - glintStrength * 0.18 && twinkle > 0.38
-                  ? clamp01(inColumn * (0.42 + twinkle * 0.55) * glintStrength)
+                inColumn > 0.15 && hCell > 0.84 - glintStrength * 0.14 && twinkle > 0.52
+                  ? clamp01(inColumn * (0.38 + (twinkle - 0.52) * 1.15) * glintStrength)
                   : 0;
               const hit = Math.max(ambientHit, colHit);
               if (hit > 0.02) {
-                const targetR = colHit >= ambientHit ? 255 : Math.min(255, hazeR * 1.18 + 42);
-                const targetG = colHit >= ambientHit ? 250 : Math.min(255, hazeG * 1.18 + 42);
-                const targetB = colHit >= ambientHit ? 236 : Math.min(255, hazeB * 1.2 + 48);
+                let targetR = colHit >= ambientHit ? 255 : Math.min(255, hazeR * 1.18 + 42);
+                let targetG = colHit >= ambientHit ? 250 : Math.min(255, hazeG * 1.18 + 42);
+                let targetB = colHit >= ambientHit ? 236 : Math.min(255, hazeB * 1.2 + 48);
+                if (glintWarmth !== 0) {
+                  if (glintWarmth > 0) {
+                    targetR = targetR + (255 - targetR) * glintWarmth * 0.7;
+                    targetG = targetG + (240 - targetG) * glintWarmth * 0.55;
+                    targetB = targetB + (188 - targetB) * glintWarmth * 0.65;
+                  } else {
+                    const cool = -glintWarmth;
+                    targetR = targetR + (208 - targetR) * cool * 0.6;
+                    targetG = targetG + (232 - targetG) * cool * 0.5;
+                    targetB = targetB + (255 - targetB) * cool * 0.7;
+                  }
+                }
                 r = r + (targetR - r) * hit;
                 g = g + (targetG - g) * hit;
                 b = b + (targetB - b) * hit;
@@ -420,10 +457,46 @@ export const reflectNode: NodeSpec = {
                     ? clamp01((spark - 0.35) * glintStrength * 1.5)
                     : 0;
               if (hit > 0) {
-                r = r + (255 - r) * hit;
-                g = g + (249 - g) * hit;
-                b = b + (226 - b) * hit;
+                let targetR = 255;
+                let targetG = 249;
+                let targetB = 226;
+                if (glintWarmth > 0) {
+                  targetG = 249 - glintWarmth * 16;
+                  targetB = 226 - glintWarmth * 46;
+                } else if (glintWarmth < 0) {
+                  const cool = -glintWarmth;
+                  targetR = 255 - cool * 45;
+                  targetG = 249 - cool * 14;
+                  targetB = 226 + cool * 29;
+                }
+                r = r + (targetR - r) * hit;
+                g = g + (targetG - g) * hit;
+                b = b + (targetB - b) * hit;
               }
+            }
+          }
+        }
+
+        // Optional staggered 1px horizontal painterly wavelet texture (dark micro-troughs + subtle light lips)
+        if (rippleContrast > 0 && depth > 1) {
+          const waveLen = Math.max(4, Math.round(5 + depthNorm * 11));
+          const wCell = Math.floor((x + (depth & 1) * Math.floor(waveLen * 0.5)) / waveLen);
+          const hW = hash2D(wCell, depth, seed ^ 0x2f6e2b1);
+          const localX = ((x + (depth & 1) * Math.floor(waveLen * 0.5)) % waveLen) / waveLen;
+          const dashOn = localX > 0.14 && localX < 0.72 + (hW - 0.5) * 0.24;
+          if (dashOn) {
+            const wavePhase = Math.sin(phase + hW * TAU + depth * 0.6);
+            const depthWeight = 0.28 + 0.72 * Math.pow(depthNorm, 0.75);
+            if (hW > 0.86 && wavePhase > 0.1) {
+              const dark = rippleContrast * depthWeight * 0.24 * (0.5 + 0.5 * wavePhase);
+              r *= 1 - dark;
+              g *= 1 - dark * 0.94;
+              b *= 1 - dark * 0.82;
+            } else if (hW < 0.08 && wavePhase < -0.15) {
+              const lift = rippleContrast * depthWeight * 0.16 * (0.5 - 0.5 * wavePhase);
+              r = r + (242 - r) * lift;
+              g = g + (240 - g) * lift;
+              b = b + (238 - b) * lift;
             }
           }
         }

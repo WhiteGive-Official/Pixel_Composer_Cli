@@ -456,8 +456,8 @@ test("overrides.nodePalettes works in variants and batch, rejects invalid overri
 
   assert.deepEqual(loaded.raw, originalSnapshot, "source recipe must stay unmutated");
 
-  // Validate node count is now 43 and describeNode exposes native palette behavior
-  assert.equal(listNodeTypes().length, 43);
+  // Validate node count is now 44 and describeNode exposes native palette behavior
+  assert.equal(listNodeTypes().length, 44);
   assert.match(describeNode(getNodeSpec("paletteMap")!).palette.behavior, /nearest-RGB/);
   assert.match(describeNode(getNodeSpec("paletteCycle")!).palette.behavior, /cyclic index rotation/);
 

@@ -34,6 +34,7 @@ const ALL_NODE_TYPES = [
   "glow",
   "godRays",
   "gradient",
+  "landmark",
   "levels",
   "mask",
   "noise",
@@ -60,7 +61,7 @@ const ALL_NODE_TYPES = [
   "vignette",
 ];
 
-test("list returns effects, all 43 registered nodes, and 22 presets as single JSON", () => {
+test("list returns effects, all 44 registered nodes, and 23 presets as single JSON", () => {
   const res = runCli(["list"]);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stderr, "");
@@ -100,6 +101,7 @@ test("list returns effects, all 43 registered nodes, and 22 presets as single JS
       "smoke",
       "starry_fjord",
       "sunbreak_clouds",
+      "sunset_lighthouse",
       "water_ripples",
     ],
   );

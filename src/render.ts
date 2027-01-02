@@ -433,6 +433,7 @@ const STATIC_SAFE_NODE_TYPES: ReadonlySet<string> = new Set([
   "ridge",
   "treeline",
   "reflect",
+  "landmark",
 ]);
 
 function isNodeParamAnimated(node: ParsedGraphNode): boolean {
@@ -490,7 +491,24 @@ function isNodeSelfStatic(node: ParsedGraphNode): boolean {
     const waveSpeed = getStaticParamNumber(node, "waveSpeed");
     const waveAmp = getStaticParamNumber(node, "waveAmp");
     const glintStrength = getStaticParamNumber(node, "glintStrength");
-    if (waveSpeed !== 0 && (waveAmp > 0 || glintStrength > 0)) {
+    const rippleContrast = getStaticParamNumber(node, "rippleContrast");
+    if (waveSpeed !== 0 && (waveAmp > 0 || glintStrength > 0 || rippleContrast > 0)) {
+      return false;
+    }
+  } else if (node.type === "landmark") {
+    const kind = typeof node.params.kind === "string" ? node.params.kind : "lighthouse";
+    const driftX = getStaticParamNumber(node, "driftX");
+    const bobAmp = getStaticParamNumber(node, "bobAmp");
+    const glow = getStaticParamNumber(node, "glow");
+    const wake = getStaticParamNumber(node, "wake");
+    const reflect = node.params.reflect === true;
+    if (driftX !== 0 || kind === "birds") {
+      return false;
+    }
+    if (kind === "lighthouse" && glow > 0) {
+      return false;
+    }
+    if ((kind === "boat" || kind === "sailboat") && (bobAmp > 0 || wake > 0 || reflect)) {
       return false;
     }
   }

@@ -194,6 +194,7 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
 | [`presets/starry_fjord.json`](presets/starry_fjord.json) | `graph` | 循环 | 手绘风 `320×180` 星夜雪山峡湾（横条纹 `stripes` 夜空、点状星芒 `sparkle`、阶梯弯月 `celestial`、雪线 `alpine` 群峰、松林 `treeline` 与 `glassy` 镜面倒影） |
 | [`presets/arcane_vortex.json`](presets/arcane_vortex.json) | `graph` | 循环 | 透明前景 `64×64` 奥术漩涡法阵（`caustics` 经 `polar` 螺旋极坐标包裹 + `sine` 驱动光环 + 自动取邻色 `outline`） |
 | [`presets/rune_relic.json`](presets/rune_relic.json) | `graph` | 循环 | 透明前景 `64×64` 伪 3D 悬浮符文遗物（`transform` `cleanEdge` 旋转、`pingpong` 往复、`normalLight` 色带光照、`extrude2d` 挤出与正弦摆动 `particles`） |
+| [`presets/sunset_lighthouse.json`](presets/sunset_lighthouse.json) | `graph` | 循环 | 手绘风 `320×180` 海面夕阳灯塔风暴云海景（体积多穹顶 `storm`/`cauliflower` `cumulus` 与金色底光 `underlight`、海岸灯塔/守灯人小屋/岩岛/小船尾浪/海鸟 `landmark`、`glassy` 镜面波纹与暖金星芒 `reflect`） |
 | [`examples/shockwave.json`](examples/shockwave.json) | `shockwave` | 一次性 | P0 蓝紫色魔法冲击波 |
 | [`examples/orb.json`](examples/orb.json) | `graph` | 循环 | P1 青绿色脉动能量球（体现分支复用） |
 | [`examples/comet.json`](examples/comet.json) | `graph` | 一次性 | P1 暖金色斜向拖尾彗星 |
@@ -228,11 +229,11 @@ node mcp/src/server.ts --work-root <workspace-dir> --out-root <output-dir>
   - `paletteCycle`：按色板索引随帧周期偏移（支持 `forward`/`reverse`、整数 `cycles`、负偏移欧氏取模 `offset`、可选局部色段 `rangeStart`/`rangeEnd`、`exactMatch: true` 保留未命中原色；重复色固定取首次出现/最小索引；非整除帧数自然回绕且不额外生成重复末帧）。任意彩色图可前置 `paletteMap` 后再循环。
 - **节点色板批量覆盖**：`variants`、`batch` 与 MCP `pixelfx_render` 的 `overrides` 支持 `nodePalettes: { "<nodeId>": ["#RRGGBB", ...] }`，严格校验节点 ID 与 2～256 色合法性，不污染源配方。
 
-## 内置节点库（共 43 种）
+## 内置节点库（共 44 种）
 
 - **基础与特效（23 种）**：`circle`、`ring`、`noise`、`fractalNoise`、`particles`（支持 `life > frames` 无状态多周期循环预热、正弦摆动 `wiggleAmp`/`wiggleFreq` 与 `sizeCurve: "shrink" | "grow" | "bell"`）、`stroke`、`png`、`outline`（支持 `outside`/`inside` 内外描边、`selective` 自动取邻色描边、8 方位 `direction` 过滤、`offset` 间隙与 `outlineOnly` 独立层，CPU/WebGPU 逐字节一致）、`glow`、`blend`（支持 `normal`、`add`、`multiply`、`screen`、`overlay`、`softLight`、`hardLight`、`darken`、`lighten`、`subtract`、`colorDodge`）、`colorize`、`mask`、`transform`（支持 `nearest`、严格保色的 `cleanEdge` 45°/2:1 斜率重构旋转缩放、`scale2x`、`flipX`/`flipY` 与整数吸附 `roundPosition`）、`displace`、`dissolve`、`posterize`、`levels`、`gradient`、`cellular`（`f1`/`f2`/`edge` 与无顶点收缩的等宽 `border`）、`ripples`、`sparkle`（支持 `solid` 连续光束与 `dotted` 像素点状十字星芒）、`paletteMap`、`paletteCycle`。
 - **像素风格化、极坐标扭曲、伪 3D 与程序化纹理（7 种）**：`polar`（`cartesianToPolar`、`polarToCartesian`、`twirl` 漩涡）、`pixelClean`（2×2 L 角去锯齿 `deCorner` + 孤立噪点清理 `deStray` + 针孔填补 `fillPinhole`）、`smear`（不混脏色的运动拖影，支持扇形 `spread` 与亮度成比例拉伸 `brightProportional`）、`extrude2d`（伪 3D 精灵厚壁挤出 + 1px 棱边高光 + 硬像素阴影 `shadow`）、`normalLight`（斜角/亮度法线贴图与像素色带化 `bands` 2D 光照）、`caustics`（无缝循环梯度扭曲水波焦散 `caustics`、谐波流光 `flow` 与晶体碎片 `shard`）、`blobify`（高效可分离融球合并器）。
-- **手绘像素风景、林线、天体光晕、遮挡光照、网点抖动与光学后处理（13 种）**：`sky`（支持 `stripes` 水平条纹暮色/夜空）、`cumulus`（支持 `bank` 云墙、`floating` 平底浮云、`ribbon` 斜向云带、`parted` 破云金边底光）、`ridge`（支持 `smooth`、`ridged`、`terrace`、`jagged`、`alpine` 阿尔卑斯三角峰、`mesa` 平顶花岗岩台地、`canyon` V 形峡谷，以及 `painterly` 双色分面/岩层与 `snowLine` 雪线）、`treeline`（支持 `conifer` 针叶松、`deciduous` 阔叶秋林、`mixed` 混合林、`rocks` 岸石）、`celestial`（原生色板 `sun`/`fullMoon`/`crescent` 弯月与阶梯同心像素光晕）、`godRays`、`rimLight`、`dither`（13 种纹理含 `screentone`、`stripes` 与蛇形扫描 `atkinson`/`floydSteinberg` 误差扩散）、`reflect`（`wavy` 波纹与 `glassy` 静水镜面微闪）、`bloom`、`chromaticAberration`、`vignette`、`colorAdjust`。
+- **手绘像素风景、林线、地标舟楫、天体光晕、遮挡光照、网点抖动与光学后处理（14 种）**：`sky`（支持 `stripes` 水平条纹暮色/夜空）、`cumulus`（支持 `bank` 云墙、`floating` 平底浮云、`ribbon` 斜向云带、`parted` 破云，以及多层级体积穹顶 `storm` 对开风暴云 / `cauliflower` 花椰菜云团与地平线暖光反射 `underlight`）、`ridge`（支持 `smooth`、`ridged`、`terrace`、`jagged`、`alpine` 阿尔卑斯三角峰、`mesa` 平顶花岗岩台地、`canyon` V 形峡谷，以及 `painterly` 双色分面/岩层与 `snowLine` 雪线）、`treeline`（支持 `conifer` 针叶松、`deciduous` 阔叶秋林、`mixed` 混合林、`rocks` 岸石）、`landmark`（支持手绘海岸灯塔与守灯人小屋 `lighthouse`、分层岩岛 `island`、带白浪与水面倒影的航行小船 `boat`、红帆船 `sailboat`、湖畔木屋 `cabin` 与振翅海鸟 `birds`）、`celestial`（原生色板 `sun`/`fullMoon`/`crescent` 弯月与阶梯同心像素光晕）、`godRays`、`rimLight`、`dither`（13 种纹理含 `screentone`、`stripes` 与蛇形扫描 `atkinson`/`floydSteinberg` 误差扩散）、`reflect`（`wavy` 波纹与 `glassy` 静水镜面微闪，支持 `rippleContrast` 细波纹理与 `glintWarmth` 星芒色温）、`bloom`、`chromaticAberration`、`vignette`、`colorAdjust`。
 - 单配方节点图上限已提升至 **64 节点**。执行 `node src/cli.ts describe <type>` 可查询权威的实时端口、默认值、参数范围、单位及可动画标志。
 
 ## 画布尺寸与边界采样

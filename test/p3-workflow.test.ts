@@ -68,6 +68,7 @@ test("preset search supports Chinese and English keywords and loop filter", () =
       "shield",
       "starry_fjord",
       "sunbreak_clouds",
+      "sunset_lighthouse",
       "water_ripples",
     ],
   );

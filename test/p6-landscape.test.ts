@@ -35,6 +35,7 @@ const LANDSCAPE_PRESETS = [
   "granite_valley",
   "pastel_dusk_lake",
   "starry_fjord",
+  "sunset_lighthouse",
 ] as const;
 
 function makeCtx(
@@ -743,7 +744,7 @@ test("static subgraph cache classifies static vs animated landscape nodes accura
   assert.equal(withCache.stats.nodeEvalCounts.water, 3);
 });
 
-test("all 6 landscape presets cover all 13 landscape nodes, stay 100% opaque, loop cleanly, and discover via EN/ZH queries", () => {
+test("all 7 landscape presets cover all 14 landscape nodes, stay 100% opaque, loop cleanly, and discover via EN/ZH queries", () => {
   const used = new Set<string>();
   for (const name of LANDSCAPE_PRESETS) {
     const raw = JSON.parse(fs.readFileSync(`presets/${name}.json`, "utf8")) as Record<string, unknown>;
@@ -774,6 +775,7 @@ test("all 6 landscape presets cover all 13 landscape nodes, stay 100% opaque, lo
     "cumulus",
     "ridge",
     "treeline",
+    "landmark",
     "celestial",
     "godRays",
     "rimLight",
@@ -814,6 +816,193 @@ test("all 6 landscape presets cover all 13 landscape nodes, stay 100% opaque, lo
       "pastel_dusk_lake",
       "starry_fjord",
       "sunbreak_clouds",
+      "sunset_lighthouse",
     ],
+  );
+});
+
+test("cumulus storm/cauliflower modes, landmark focal subjects, and reflect rippleContrast/glint phase work seamlessly", () => {
+  // 1. Cumulus storm mode creates twin parted banks with open central V-valley and seamless loop
+  const stormSpec = getNodeSpec("cumulus")!;
+  const stormParams = {
+    shape: "storm",
+    baseY: 0.56,
+    bottomY: 0.68,
+    height: 0.62,
+    slope: -0.2,
+    coverage: 0.74,
+    puffScale: 16,
+    billow: 0.8,
+    octaves: 3,
+    internalLobes: 0.6,
+    lightX: 0.35,
+    lightY: 0.66,
+    rimWidth: 0.4,
+    underlight: 0.8,
+    contrast: 1.15,
+    sunGapX: 0.46,
+    sunGapY: 0.46,
+    sunGapRadius: 0.22,
+    edgeSoftness: 0,
+    outputMode: "shaded",
+    offsetX: 0,
+    offsetY: 0,
+    flowX: 1,
+    flowY: 0,
+    loop: true,
+    period: 8,
+  };
+  const st0 = stormSpec.run({}, stormParams, makeCtx(128, 72, { frameIndex: 0, frameCount: 8 }));
+  const st4 = stormSpec.run({}, stormParams, makeCtx(128, 72, { frameIndex: 4, frameCount: 8 }));
+  const stWrap = stormSpec.run({}, stormParams, makeCtx(128, 72, { frameIndex: 8, frameCount: 8 }));
+  assert.equal(Buffer.from(st0).equals(Buffer.from(stWrap)), true, "storm loop must wrap cleanly");
+  assert.equal(Buffer.from(st0).equals(Buffer.from(st4)), false, "storm loop must animate");
+  // Open sky cleft at top center stays transparent while left/right storm flanks are opaque
+  assert.equal(getPx(st0, 128, 59, 2)[3], 0, "storm V-cleft top center should remain open sky");
+  assert.equal(getPx(st0, 128, 8, 8)[3], 255, "storm left wing should be opaque");
+  assert.equal(getPx(st0, 128, 120, 8)[3], 255, "storm right wing should be opaque");
+
+  // Cauliflower mode wraps seamlessly across tileSpanX
+  const caulParams = { ...stormParams, shape: "cauliflower", baseY: 0.64, sunGapRadius: 0 };
+  const c0 = stormSpec.run({}, caulParams, makeCtx(128, 72, { frameIndex: 0, frameCount: 8 }));
+  const cWrap = stormSpec.run({}, caulParams, makeCtx(128, 72, { frameIndex: 8, frameCount: 8 }));
+  assert.equal(Buffer.from(c0).equals(Buffer.from(cWrap)), true, "cauliflower loop must wrap cleanly");
+
+  // 2. Landmark supports all 6 focal kinds, natural vs palette colorMode, integrated boat reflection, and static caching
+  const lmSpec = getNodeSpec("landmark")!;
+  assert.match(describeNode(lmSpec).palette.behavior, /colorMode='natural'/);
+  for (const kind of ["lighthouse", "island", "boat", "sailboat", "cabin", "birds"] as const) {
+    const out = lmSpec.run(
+      {},
+      {
+        kind,
+        cx: 0.5,
+        cy: 0.68,
+        scale: 1,
+        spread: 0.24,
+        count: 5,
+        flipX: false,
+        lightSide: -0.75,
+        warmth: 0.5,
+        colorMode: "natural",
+        detail: true,
+        islandBase: kind === "lighthouse",
+        glow: 0.85,
+        wake: 0.75,
+        reflect: kind === "boat" || kind === "sailboat",
+        bobAmp: 0.5,
+        driftX: 0,
+        loop: true,
+      },
+      makeCtx(160, 90, { frameIndex: 0, frameCount: 8 }),
+    );
+    let opaqueCount = 0;
+    for (let o = 3; o < out.length; o += 4) {
+      if (out[o]! > 0) opaqueCount++;
+    }
+    assert.ok(opaqueCount > 20, `landmark kind "${kind}" should render visible pixels (got ${opaqueCount})`);
+    if (kind === "boat" || kind === "sailboat") {
+      // Integrated reflection paints below waterline cy = 0.68 * 89 ≈ 61
+      let belowCount = 0;
+      for (let y = 64; y < 86; y++) {
+        for (let x = 40; x < 120; x++) {
+          if (getPx(out, 160, x, y)[3]! > 0) belowCount++;
+        }
+      }
+      assert.ok(belowCount > 10, `landmark "${kind}" with reflect=true should draw reflection below waterline`);
+    }
+  }
+
+  // Palette colorMode maps strictly onto ctx.palette
+  const allowed = new Set(LANDSCAPE_PALETTE.map((c) => `${c[0]},${c[1]},${c[2]}`));
+  const palIsland = lmSpec.run(
+    {},
+    {
+      kind: "island",
+      cx: 0.5,
+      cy: 0.68,
+      scale: 1,
+      spread: 0.24,
+      count: 5,
+      flipX: false,
+      lightSide: -0.75,
+      warmth: 0,
+      colorMode: "palette",
+      detail: false,
+      islandBase: false,
+      glow: 0,
+      wake: 0,
+      reflect: false,
+      bobAmp: 0,
+      driftX: 0,
+      loop: true,
+    },
+    makeCtx(128, 72),
+  );
+  for (let o = 0; o < palIsland.length; o += 4) {
+    if (palIsland[o + 3] === 0) continue;
+    assert.ok(allowed.has(`${palIsland[o]},${palIsland[o + 1]},${palIsland[o + 2]}`));
+  }
+
+  // Static cache classifies static island vs dynamic glowing lighthouse/boat/birds accurately
+  const lhRecipe = parseRecipe(
+    JSON.parse(fs.readFileSync("presets/sunset_lighthouse.json", "utf8")) as Record<string, unknown>,
+  ) as GraphRecipe;
+  const lhStatic = getStaticNodeIds(getCompiledGraph(lhRecipe));
+  assert.equal(lhStatic.has("distant_skerry"), true, "static island should be cached");
+  assert.equal(lhStatic.has("right_headland"), true, "static headland should be cached");
+  assert.equal(lhStatic.has("hero_lighthouse"), false, "glowing lighthouse should remain dynamic");
+  assert.equal(lhStatic.has("fg_boat"), false, "animated boat should remain dynamic");
+  assert.equal(lhStatic.has("seabirds"), false, "flapping birds should remain dynamic");
+
+  // 3. Glassy reflect sparkle phase stays balanced across frames (no synchronized mid-loop flash)
+  const w = 96;
+  const h = 64;
+  const flatSky = new Uint8Array(w * h * 4);
+  for (let o = 0; o < flatSky.length; o += 4) {
+    flatSky[o] = 50;
+    flatSky[o + 1] = 80;
+    flatSky[o + 2] = 120;
+    flatSky[o + 3] = 255;
+  }
+  const reflectSpec = getNodeSpec("reflect")!;
+  const glintCounts: number[] = [];
+  for (let fi = 0; fi < 8; fi++) {
+    const out = reflectSpec.run(
+      { image: flatSky },
+      {
+        horizonY: 0.5,
+        squish: 1,
+        waveAmp: 1.5,
+        waveFreq: 3,
+        waveSpeed: 1,
+        loop: true,
+        dampening: 0.1,
+        haze: 0.1,
+        hazeHeight: 0.2,
+        glintStrength: 0.85,
+        glintX: 0.5,
+        glintWidth: 0.5,
+        horizonLine: 0.2,
+        rippleStyle: "glassy",
+        rippleContrast: 0.4,
+        glintWarmth: 0.5,
+      },
+      makeCtx(w, h, { frameIndex: fi, frameCount: 8 }),
+    );
+    let bright = 0;
+    for (let y = 34; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (getPx(out, w, x, y)[0]! > 110) bright++;
+      }
+    }
+    glintCounts.push(bright);
+  }
+  const minGlint = Math.min(...glintCounts);
+  const maxGlint = Math.max(...glintCounts);
+  assert.ok(minGlint > 5, `expected visible glints on every frame (got ${glintCounts.join(",")})`);
+  assert.ok(
+    maxGlint <= minGlint * 2.5,
+    `glint counts should stay balanced across frames (got ${glintCounts.join(",")})`,
   );
 });

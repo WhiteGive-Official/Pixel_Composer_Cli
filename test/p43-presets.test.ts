@@ -128,7 +128,7 @@ test("preset catalog discovers new P4.3 presets in Chinese and English with loop
   assert.deepEqual(searchPresets({ query: "治疗" }).map((p) => p.name), ["heal_motes"]);
   assert.deepEqual(searchPresets({ query: "命中" }).map((p) => p.name), ["hit_spark"]);
   assert.equal(searchPresets({ query: "topdown" }).some((p) => p.name === "water_ripples"), true);
-  assert.equal(searchPresets({ loop: true }).length, 17);
+  assert.equal(searchPresets({ loop: true }).length, 18);
   assert.equal(searchPresets({ loop: false }).length, 5);
 });
 
