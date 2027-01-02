@@ -868,6 +868,24 @@ test("cumulus storm/cauliflower modes, landmark focal subjects, and reflect ripp
   const cWrap = stormSpec.run({}, caulParams, makeCtx(128, 72, { frameIndex: 8, frameCount: 8 }));
   assert.equal(Buffer.from(c0).equals(Buffer.from(cWrap)), true, "cauliflower loop must wrap cleanly");
 
+  // Cascade mode builds grounded diagonal backlit cauliflower waves with seamless looping
+  const cascParams = {
+    ...stormParams,
+    shape: "cascade",
+    baseY: 0.58,
+    bottomY: 0.85,
+    slope: -1.7,
+    coverage: 0.5,
+    sunGapRadius: 0,
+  };
+  const k0 = stormSpec.run({}, cascParams, makeCtx(128, 72, { frameIndex: 0, frameCount: 8 }));
+  const k4 = stormSpec.run({}, cascParams, makeCtx(128, 72, { frameIndex: 4, frameCount: 8 }));
+  const kWrap = stormSpec.run({}, cascParams, makeCtx(128, 72, { frameIndex: 8, frameCount: 8 }));
+  assert.equal(Buffer.from(k0).equals(Buffer.from(kWrap)), true, "cascade loop must wrap cleanly");
+  assert.equal(Buffer.from(k0).equals(Buffer.from(k4)), false, "cascade loop must animate");
+  assert.equal(getPx(k0, 128, 6, 6)[3], 0, "cascade upper-left sky should remain open");
+  assert.equal(getPx(k0, 128, 118, 56)[3], 255, "cascade lower-right belly should be grounded opaque");
+
   // 2. Landmark supports all 6 focal kinds, natural vs palette colorMode, integrated boat reflection, and static caching
   const lmSpec = getNodeSpec("landmark")!;
   assert.match(describeNode(lmSpec).palette.behavior, /colorMode='natural'/);

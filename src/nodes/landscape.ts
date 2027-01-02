@@ -456,18 +456,18 @@ export const skyNode: NodeSpec = {
 export const cumulusNode: NodeSpec = {
   type: "cumulus",
   summary:
-    "Generate sculpted volumetric pixel-art cumulus clouds (bottom-grounded banks, detached flat-bottomed floating puffs, swept diagonal ribbons, parted clouds, towering storm clouds, or anime cauliflower domes) with optional horizon underlight and seamless looping.",
+    "Generate sculpted volumetric pixel-art cumulus clouds (bottom-grounded banks, detached flat-bottomed floating puffs, swept diagonal ribbons, parted clouds, towering storm clouds, anime cauliflower domes, or sweeping diagonal backlit cascade waves) with optional horizon underlight and seamless looping.",
   inputs: [],
   params: [
     {
       name: "shape",
       type: "enum",
       default: "bank",
-      values: ["bank", "floating", "ribbon", "parted", "storm", "cauliflower"],
+      values: ["bank", "floating", "ribbon", "parted", "storm", "cauliflower", "cascade"],
       unit: "none",
       animatable: false,
       description:
-        "bank = full bottom-grounded cumulus wall; floating = detached flat-bottomed cumulus puffs; ribbon = swept diagonal sunset/night cloud banners; parted = SDF parted clouds; storm = monumental multi-tier volumetric parted storm clouds with 3D self-shadowed domes; cauliflower = towering sculptural anime cumulus formations.",
+        "bank = full bottom-grounded cumulus wall; floating = detached flat-bottomed cumulus puffs; ribbon = swept diagonal sunset/night cloud banners; parted = SDF parted clouds; storm = monumental multi-tier volumetric parted storm clouds; cauliflower = towering sculptural anime cumulus formations; cascade = sweeping diagonal backlit cauliflower cloud wave grounded to bottomY.",
     },
     {
       name: "baseY",
@@ -503,8 +503,8 @@ export const cumulusNode: NodeSpec = {
       name: "slope",
       type: "number",
       default: 0,
-      min: -1,
-      max: 1,
+      min: -2.5,
+      max: 2.5,
       unit: "factor",
       animatable: true,
       description: "Diagonal incline across width (<0 rises left-to-right; >0 descends left-to-right).",
@@ -772,8 +772,8 @@ export const cumulusNode: NodeSpec = {
     const invW = width > 1 ? 1 / (width - 1) : 0;
     const bankHeightPx = Math.max(4, bankHeight * height);
 
-    // Sculptural 3D puff-dome heightfield renderer for "storm" and "cauliflower" modes
-    if (shape === "storm" || shape === "cauliflower") {
+    // Sculptural 3D puff-dome heightfield renderer for "storm", "cauliflower", and "cascade" modes
+    if (shape === "storm" || shape === "cauliflower" || shape === "cascade") {
       const puffs: CloudPuff[] = [];
       const TAU = Math.PI * 2;
       const isAnimated = flowX !== 0 || flowY !== 0;
@@ -799,7 +799,7 @@ export const cumulusNode: NodeSpec = {
         let px = cx + offsetX;
         let py = cy + offsetY;
         if (isAnimated) {
-          if (shape === "storm") {
+          if (shape === "storm" || shape === "cascade") {
             const pPhase = hash1D(idxSeed, baseSeed ^ 0x41c64e6d) * TAU;
             const swayAmp = Math.max(1.0, Math.min(puffScale * 0.11, 3.4));
             if (flowX !== 0) {
@@ -825,6 +825,7 @@ export const cumulusNode: NodeSpec = {
       const spinePx = baseY * height;
       const pScale = Math.max(8, puffScale);
       let pid = 1;
+      const cascadeCrest = shape === "cascade" ? new Float32Array(width) : undefined;
 
       if (shape === "storm") {
         // Twin monumental parted cumulonimbus wings framing an open V-shaped sunset sky valley
@@ -976,6 +977,78 @@ export const cumulusNode: NodeSpec = {
             addPuff(px, py, rx, ry, pScale * 0.58, pScale * 1.05, pid);
           }
         }
+      } else if (shape === "cascade") {
+        // "cascade": Sweeping diagonal backlit cauliflower cloud wave grounded cleanly to bottomY
+        const cascadeSeedA = (baseSeed ^ 0x243f6a88) >>> 0;
+        const cascadeSeedB = (baseSeed ^ 0x85a308d3) >>> 0;
+        const archCellPx = Math.max(24, pScale * 3.1);
+        for (let x = 0; x < width; x++) {
+          const nx = x * invW;
+          const uArch = (x + offsetX) / archCellPx;
+          const nA = valueNoise1D(uArch, cascadeSeedA, 0);
+          const nB = valueNoise1D(uArch * 2.0, cascadeSeedB, 0);
+          // Stepped rounded cumulus arches rising along the diagonal slope
+          const domeHum =
+            (Math.sin(clamp01(nA) * Math.PI) * 0.68 + Math.sin(clamp01(nB) * Math.PI) * 0.32 - 0.5) *
+            bankHeightPx *
+            (0.45 + 0.45 * billow);
+          const diagY = (baseY + slope * (nx - 0.5)) * height;
+          cascadeCrest![x] = diagY - (coverage - 0.5) * bankHeightPx * 0.72 - domeHum;
+        }
+
+        // Tier 0: Macro rounded cauliflower domes along the ascending diagonal crest
+        const step0 = Math.max(8, pScale * 0.92);
+        for (let x = -pScale; x <= width + pScale; x += step0) {
+          const cx = x + (hash1D(pid++, baseSeed) - 0.5) * pScale * 0.42;
+          const col = Math.max(0, Math.min(width - 1, Math.round(cx)));
+          const cyBase = cascadeCrest![col]!;
+          if (cyBase > bottomRow + pScale * 0.85) continue;
+          const h1 = hash1D(pid++, baseSeed ^ 0x517cc1b7);
+          const h2 = hash1D(pid++, baseSeed ^ 0x9e3779b9);
+          const r = pScale * (1.08 + h1 * 0.58);
+          addPuff(cx, cyBase + r * 0.16, r * (1.12 + h2 * 0.16), r * 0.92, r * 0.96, pScale * 0.28, pid);
+
+          // Interior lower billowing cloud shelf tucked behind the crest (creates layered golden/olive folds!)
+          if (internalLobes > 0.1 && cyBase + pScale * 1.1 < bottomRow) {
+            const rIn = pScale * (0.85 + h2 * 0.48);
+            addPuff(
+              cx + (h1 - 0.5) * pScale * 0.5,
+              cyBase + pScale * (0.95 + h2 * 0.65),
+              rIn * 1.15,
+              rIn * 0.86,
+              rIn * 0.84,
+              pScale * 0.52,
+              pid,
+            );
+          }
+        }
+
+        // Tier 1: Medium sculpted cauliflower curl domes hugging the sun-facing crest
+        const step1 = Math.max(6, pScale * 0.58);
+        for (let x = -pScale * 0.5; x <= width + pScale * 0.5; x += step1) {
+          const h1 = hash1D(pid++, baseSeed ^ 0x6a09e667);
+          const h2 = hash1D(pid++, baseSeed ^ 0xbb67ae85);
+          const cx = x + (h1 - 0.5) * pScale * 0.36;
+          const col = Math.max(0, Math.min(width - 1, Math.round(cx)));
+          const cyBase = cascadeCrest![col]!;
+          if (cyBase > bottomRow + pScale * 0.45) continue;
+          const r = pScale * (0.56 + h2 * 0.38) * (0.75 + 0.35 * billow);
+          addPuff(cx, cyBase - r * 0.12 + (h1 - 0.5) * pScale * 0.28, r * 1.06, r * 0.92, r * 1.02, pScale * 0.58, pid);
+        }
+
+        // Tier 2: Crisp small backlit cauliflower rim curls along the crest contour
+        const step2 = Math.max(4, pScale * 0.34);
+        for (let x = 0; x <= width; x += step2) {
+          const h1 = hash1D(pid++, baseSeed ^ 0x3c6ef372);
+          const h2 = hash1D(pid++, baseSeed ^ 0xa54ff53a);
+          if (h1 < 0.28) continue;
+          const cx = x + (h2 - 0.5) * pScale * 0.24;
+          const col = Math.max(0, Math.min(width - 1, Math.round(cx)));
+          const cyBase = cascadeCrest![col]!;
+          if (cyBase > bottomRow + pScale * 0.2) continue;
+          const r = pScale * (0.28 + h2 * 0.24) * (0.72 + 0.42 * billow);
+          addPuff(cx, cyBase - r * 0.22 + (h1 - 0.5) * pScale * 0.22, r * 1.05, r * 0.94, r * 0.95, pScale * 0.72, pid);
+        }
       } else {
         // "cauliflower": Towering sculptural anime/Ghibli cumulus columns rising from baseY
         const spanW = tileSpanX > 0 ? tileSpanX : width + pScale * 2;
@@ -1032,6 +1105,23 @@ export const cumulusNode: NodeSpec = {
       const rawH = new Float32Array(width * height);
       const rawM = new Float32Array(width * height);
       const smoothK = pScale * 0.42;
+      if (cascadeCrest) {
+        // Fill solid grounded lower cloud belly smoothly underneath cascadeCrest down to bottomRow
+        const bellyDepthPx = Math.max(12, pScale * 1.8);
+        for (let x = 0; x < width; x++) {
+          const cy = cascadeCrest[x]! + pScale * 0.22;
+          const yStart = Math.max(0, Math.floor(cy));
+          if (yStart > bottomRow) continue;
+          for (let y = yStart; y <= bottomRow; y++) {
+            const below = y - cy;
+            const mFill = clamp01(below / Math.max(4, pScale * 0.48)) * 0.85;
+            const hFill = pScale * (0.18 + 0.42 * clamp01(below / bellyDepthPx));
+            const idx = y * width + x;
+            rawM[idx] = mFill;
+            rawH[idx] = hFill;
+          }
+        }
+      }
       rasterizePuffs(puffs, width, bottomRow, rawH, rawM, smoothK, tileSpanX);
 
       // Pass 2: Apply gentle periodic organic curl-warp so puff contours feel hand-painted
@@ -1061,12 +1151,14 @@ export const cumulusNode: NodeSpec = {
           let mVal = sampleBilinearFloat(rawM, width, bottomRow + 1, sx, sy);
           let hVal = sampleBilinearFloat(rawH, width, bottomRow + 1, sx, sy);
 
-          // Optional crisp sun-gap carving on cauliflower mode
-          if (shape === "cauliflower" && sunGapRadPx > 0) {
+          // Optional crisp organic sun-gap carving on cauliflower and cascade modes
+          if ((shape === "cauliflower" || shape === "cascade") && sunGapRadPx > 0) {
             const gDist = Math.hypot(x - sunGapPx, y - sunGapPy);
-            if (gDist < sunGapRadPx) {
-              const carve = clamp01((sunGapRadPx - gDist) / Math.max(4, pScale * 0.45));
-              mVal = Math.max(0, mVal - carve * 1.1);
+            const gNoise = (fbm2D(wxBase * 1.9, wyBase * 1.9, billowSeed, 2, warpPeriod, warpPeriod) - 0.5) * sunGapRadPx * 0.45;
+            const effRad = sunGapRadPx + gNoise;
+            if (gDist < effRad) {
+              const carve = clamp01((effRad - gDist) / Math.max(3, pScale * 0.36));
+              mVal = Math.max(0, mVal - carve * 1.18);
               if (mVal <= 0.01) hVal = 0;
             }
           }
@@ -1086,10 +1178,10 @@ export const cumulusNode: NodeSpec = {
           if (maskBuf[rowOff + x]! < maskThresh) {
             edgeDist[rowOff + x] = 0;
           } else if (y === 0) {
-            // Top frame edge is deep interior of towering storm clouds, not an exposed sky edge
-            edgeDist[rowOff + x] = shape === "storm" ? pScale * 2.2 : 1;
+            // Top frame edge is deep interior of towering storm/cascade clouds, not an exposed sky edge
+            edgeDist[rowOff + x] = shape === "storm" || shape === "cascade" ? pScale * 2.2 : 1;
           } else if (x === 0 || x === width - 1) {
-            edgeDist[rowOff + x] = shape === "storm" ? pScale * 1.8 : 1;
+            edgeDist[rowOff + x] = shape === "storm" || shape === "cascade" ? pScale * 1.8 : 1;
           } else {
             let best = maxDist;
             const dL = edgeDist[rowOff + x - 1]! + 1;
@@ -1314,6 +1406,39 @@ export const cumulusNode: NodeSpec = {
               underBounce * 0.56 +
               clamp01(sunRimFrac * bellyProx) * 0.2;
             baseShade = clamp01(coolInterior + warmLift);
+          } else if (shape === "cascade") {
+            // "cascade": High-contrast backlit sunbreak cloud wave designed for graphic Bayer/screentone dithering:
+            // Blazing backlit cauliflower rim -> sculpted golden sub-puffs carved by organic fBM crevices -> deep rich belly
+            const distFalloff = clamp01(1 - lLen2D / (Math.max(width, height) * 1.45));
+            const crownDepth = Math.exp(-dIn / Math.max(12, pScale * 1.45));
+            const sunFacing = clamp01(edgeSunFacing * 0.48 + ndotl * 0.52);
+
+            // Organic domain-warped fBM cloud folds (crisp hand-painted cauliflower crevices, zero Voronoi polka-dots!)
+            const fU = (x + offsetX) / Math.max(14, pScale * 1.15);
+            const fV = (y + offsetY) / Math.max(14, pScale * 1.15);
+            const fwX = (fbm2D(fU, fV, warpSeedX, 2, 0, 0) - 0.5) * 0.9;
+            const fwY = (fbm2D(fU + 4.3, fV - 2.7, warpSeedY, 2, 0, 0) - 0.5) * 0.9;
+            const foldVal = fbm2D(fU + fwX, fV + fwY, lobeSeed, 3, 0, 0);
+            const fineFold = fbm2D((fU + fwX) * 2.1, (fV + fwY) * 2.1, (lobeSeed ^ 0x5a5a) >>> 0, 2, 0, 0);
+            const creaseCarve = (foldVal * 0.68 + fineFold * 0.32 - 0.5) * 0.92 * internalLobes;
+
+            // Broad sunlit golden crown shelf + sculpted nested cauliflower folds facing the light
+            const shelfZone = clamp01(1 - dIn / Math.max(14, pScale * 2.5));
+            const rimCore = Math.pow(sunRimFrac, 1.3) * (0.6 + 0.4 * edgeSunFacing);
+            const sunlitShoulder =
+              crownDepth * Math.pow(sunFacing, 1.0) * (0.5 + 0.38 * sunRimFrac);
+
+            // Subtle broad tonal swell inside deep shadow belly (stays cleanly dark, never spots!)
+            const shadowSwell = (foldVal - 0.5) * 0.14 * internalLobes * (1 - shelfZone);
+            baseShade = clamp01(
+              0.04 +
+                sunlitShoulder +
+                rimCore * 0.72 +
+                creaseCarve * shelfZone * (0.38 + 0.62 * sunFacing) +
+                shadowSwell +
+                underBounce * 0.32 +
+                distFalloff * 0.08,
+            );
           } else {
             // "cauliflower": Crisp bright anime/Ghibli sunlit domes + broad cool shadow pockets
             const distFalloff = clamp01(1 - lLen2D / (Math.max(width, height) * 1.45));
